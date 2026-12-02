@@ -14,7 +14,7 @@ function configured() {
 let cache = { token: null, exp: 0 };
 async function token() {
   const e = process.env;
-  if (e.SHOPIFY_ADMIN_TOKEN) return e.SHOPIFY_ADMIN_TOKEN;
+  if (!(e.SHOPIFY_CLIENT_ID && e.SHOPIFY_CLIENT_SECRET)) return e.SHOPIFY_ADMIN_TOKEN;
   if (cache.token && cache.exp > Date.now() + 60e3) return cache.token;
   const res = await fetch(`https://${e.SHOPIFY_SHOP}/admin/oauth/access_token`, {
     method: 'POST',
