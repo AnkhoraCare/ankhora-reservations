@@ -144,6 +144,21 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const so = db2.prepare('SELECT * FROM soins WHERE reservation_id = ?').get(rb.id);
   assert.strictEqual(so.type + so.duree, 'Crânio-sensoriel45');
 
+  // Lien signé du courriel
+  const crypto2 = require('node:crypto');
+  const { settings: st } = require('../src/db');
+  shopify.trouverCommande = async (n, c, sans) => (sans && n === 'AK1003' ? { name: 'AK1003', email: 'x@y.z', nom: 'Lien Direct', telephone: '', lignes: [{ id: 'gid://D', handle: 'ankhora-decouverte', titre: 'Parcours Découverte', variante: 'Clarté mentale', quantite: 1 }] } : null);
+  await fetch(base + '/reserver');
+  r = await fetch(`${base}/r?c=AK1003&s=${'0'.repeat(64)}`, { redirect: 'manual' });
+  assert.ok((await r.text()).includes('plus valide'), 'mauvaise signature refusée');
+  // la clé est créée à la première visite des réglages ou du lien
+  const cle = st(db2).cle_lien || (await (await fetch(base + '/equipe/reglages', { headers: { cookie: '' } })).text(), st(db2).cle_lien);
+  const sig = crypto2.createHmac('sha256', st(db2).cle_lien).update('AK1003').digest('hex');
+  r = await fetch(`${base}/r?c=AK1003&s=${sig}`, { redirect: 'manual' });
+  assert.strictEqual(r.status, 303, 'lien signé accepté');
+  html = await (await fetch(base + r.headers.get('location'))).text();
+  assert.ok(html.includes('Bonjour Lien') && html.includes('Choisir ma date'));
+
   // Équipe
   html = await (await fetch(base + '/equipe')).text();
   assert.ok(html.includes('Mot de passe'));

@@ -165,6 +165,17 @@ function createApp(db) {
       <p><a href="/reserver/date?t=${t}&l=${x.i}">← Changer de date</a></p>`);
   }
 
+  // Lien signé du courriel de confirmation : /r?c=AK1001&s=<hmac>
+  // Dans Shopify : {{ order.name | remove: '#' | hmac_sha256: CLE }} (la clé est affichée dans Réglages)
+  function cleLien() {
+    let k = settings(db).cle_lien;
+    if (!k) { k = crypto.randomBytes(24).toString('hex'); setSetting(db, 'cle_lien', k); }
+    return k;
+  }
+  function signatureLien(nom) {
+    return crypto.createHmac('sha256', cleLien()).update(nom).digest('hex');
+  }
+
   // ---------- Pages équipe ----------
 
   function pageConnexion(err) {
@@ -355,6 +366,8 @@ function createApp(db) {
     const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
     return page('Réglages', `
       <p class="lbl">Réglages</p><h1>Réglages</h1>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
+      <details class="card"><summary>Clé du lien « Réserver ma journée maintenant » (courriel de confirmation Shopify)</summary>
+        <p class="muted">À ne pas partager. Elle sert à signer le lien du courriel de confirmation.</p><code data-cle-lien>${esc(cleLien())}</code></details>
       <form method="post" action="/equipe/reglages" class="card">
         <h2>Journée</h2>
         <div class="row2">
@@ -428,6 +441,16 @@ function createApp(db) {
 
       // Client
       if (p === '/reserver' && req.method === 'GET') return send(res, 200, formCommande());
+      if (p === '/r') {
+        const c = shopify.normaliserNumero(url.searchParams.get('c'));
+        const sig = String(url.searchParams.get('s') || '').toLowerCase();
+        const ok = c && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signatureLien(c)));
+        if (!ok || !shopify.configured()) return send(res, 200, formCommande(ok ? null : 'Ce lien n’est plus valide. Entrez votre numéro de commande et votre courriel.', { commande: c || '' }));
+        let cmd = null;
+        try { cmd = await shopify.trouverCommande(c, null, true); } catch (e) { console.error(e); }
+        if (!cmd) return send(res, 200, formCommande('Nous n’arrivons pas à retrouver cette commande pour l’instant. Entrez votre numéro de commande et votre courriel.', { commande: c }));
+        return redirect(res, '/reserver/commande?t=' + newToken(cmd));
+      }
       if (p === '/reserver' && req.method === 'POST') {
         const f = await body(req);
         const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;

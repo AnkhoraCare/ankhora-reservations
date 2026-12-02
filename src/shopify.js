@@ -46,7 +46,7 @@ function normaliserNumero(s) {
 }
 
 /** Retourne { name, email, nom, telephone, lignes:[{id, handle, titre, variante, quantite}] } ou null */
-async function trouverCommande(numero, courriel) {
+async function trouverCommande(numero, courriel, sansCourriel) {
   const n = normaliserNumero(numero);
   if (!n) return null;
   const data = await gql(`query($q:String!){ orders(first:1, query:$q){ nodes{
@@ -56,7 +56,7 @@ async function trouverCommande(numero, courriel) {
       lineItems(first:50){ nodes{ id title variantTitle quantity product{ handle } } } } } }`, { q: `name:${n}` });
   const o = data.orders.nodes[0];
   if (!o || o.cancelledAt) return null;
-  if (!o.email || o.email.trim().toLowerCase() !== String(courriel || '').trim().toLowerCase()) return null;
+  if (!sansCourriel && (!o.email || o.email.trim().toLowerCase() !== String(courriel || '').trim().toLowerCase())) return null;
   const c = o.customer || o.billingAddress || {};
   return {
     name: o.name,
