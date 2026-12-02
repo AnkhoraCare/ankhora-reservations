@@ -1,0 +1,85 @@
+// Base de données Ankhora Réservations (SQLite intégré à Node, aucun module externe).
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_SETTINGS = {
+  places_par_jour: 12,
+  jours_ouverts: [3, 4, 5, 6, 0], // 0 = dimanche … 6 = samedi
+  horizon_jours: 120,
+  heure_depart_immersion: '11h',
+  // Encadrement selon le nombre de personnes (cahier des charges)
+  encadrement: [
+    { max: 6, accueil: 1, plancher: 0 },
+    { max: 12, accueil: 2, plancher: 0 },
+    { max: 20, accueil: 2, plancher: 1 },
+  ],
+};
+
+// Règles par produit Shopify (modifiables dans les réglages)
+const DEFAULT_PRODUITS = [
+  { handle: 'ankhora-decouverte', nom: 'Découverte', compte_place: 1, nuit: 0 },
+  { handle: 'ankhora-exploration', nom: 'Exploration', compte_place: 1, nuit: 0 },
+  { handle: 'ankhora-signature', nom: 'Signature', compte_place: 1, nuit: 0 },
+  { handle: 'ankhora-immersion', nom: 'Immersion', compte_place: 1, nuit: 1 },
+  { handle: 'parcours-alta-vip', nom: 'VIP · Une journée et demie', compte_place: 1, nuit: 1 },
+  { handle: 'ankhora-momentum', nom: 'Momentum (visite)', compte_place: 1, nuit: 0 },
+  { handle: 'ankhora-living', nom: 'Living (visite)', compte_place: 1, nuit: 0 },
+  { handle: 'soin-seul', nom: 'Soin seul', compte_place: 0, nuit: 0 },
+];
+
+const DEFAULT_ESPACES = ['La Connectée', 'L’Expansive', 'La Vibrante'];
+
+function open(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS espaces (
+      id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE, actif INTEGER NOT NULL DEFAULT 1, ordre INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS produits (
+      handle TEXT PRIMARY KEY, nom TEXT NOT NULL, compte_place INTEGER NOT NULL, nuit INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS reservations (
+      id INTEGER PRIMARY KEY,
+      date TEXT NOT NULL,              -- AAAA-MM-JJ (jour de la visite)
+      produit TEXT NOT NULL,           -- handle
+      etat TEXT,                       -- état choisi (Clarté mentale, …)
+      espace_id INTEGER REFERENCES espaces(id),
+      nom TEXT NOT NULL, courriel TEXT, telephone TEXT,
+      commande TEXT,                   -- AK1001
+      ligne_id TEXT,                   -- id de la ligne de commande Shopify
+      personnes INTEGER NOT NULL DEFAULT 1,
+      source TEXT NOT NULL,            -- 'client' ou 'equipe'
+      hors_capacite INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      statut TEXT NOT NULL DEFAULT 'confirmee', -- confirmee | annulee
+      cree_le TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_res_date ON reservations(date, statut);
+    CREATE INDEX IF NOT EXISTS idx_res_ligne ON reservations(ligne_id, statut);
+  `);
+  const has = db.prepare('SELECT COUNT(*) n FROM reglages').get().n;
+  if (!has) {
+    const ins = db.prepare('INSERT INTO reglages (cle, valeur) VALUES (?, ?)');
+    for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) ins.run(k, JSON.stringify(v));
+    const ie = db.prepare('INSERT INTO espaces (nom, ordre) VALUES (?, ?)');
+    DEFAULT_ESPACES.forEach((n, i) => ie.run(n, i));
+    const ip = db.prepare('INSERT INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, ?, ?)');
+    for (const p of DEFAULT_PRODUITS) ip.run(p.handle, p.nom, p.compte_place, p.nuit);
+  }
+  return db;
+}
+
+function settings(db) {
+  const out = { ...DEFAULT_SETTINGS };
+  for (const r of db.prepare('SELECT cle, valeur FROM reglages').all()) out[r.cle] = JSON.parse(r.valeur);
+  return out;
+}
+
+function setSetting(db, cle, valeur) {
+  db.prepare('INSERT INTO reglages (cle, valeur) VALUES (?, ?) ON CONFLICT(cle) DO UPDATE SET valeur = excluded.valeur')
+    .run(cle, JSON.stringify(valeur));
+}
+
+module.exports = { open, settings, setSetting, DEFAULT_SETTINGS };

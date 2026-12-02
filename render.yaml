@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: ankhora-reservations
+    runtime: node
+    plan: starter
+    region: ohio
+    buildCommand: npm test
+    startCommand: npm start
+    healthCheckPath: /sante
+    disk:
+      name: donnees
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DB_FILE
+        value: /var/data/ankhora.db
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: STAFF_PASSWORD
+        sync: false
+      - key: SHOPIFY_SHOP
+        value: y15khd-mq.myshopify.com
+      - key: SHOPIFY_ADMIN_TOKEN
+        sync: false

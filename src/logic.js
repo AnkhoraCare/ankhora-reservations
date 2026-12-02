@@ -1,0 +1,135 @@
+// Règles de réservation : places du jour, espaces de nuit, encadrement.
+'use strict';
+const { settings } = require('./db');
+
+const TZ = 'America/Toronto';
+
+function today() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+function addDays(iso, n) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function weekday(iso) {
+  return new Date(iso + 'T12:00:00Z').getUTCDay();
+}
+
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+function longDate(iso) {
+  const d = new Date(iso + 'T12:00:00Z');
+  return `${JOURS[d.getUTCDay()]} ${d.getUTCDate()} ${MOIS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+function produit(db, handle) {
+  return db.prepare('SELECT * FROM produits WHERE handle = ?').get(handle);
+}
+
+function espaces(db, tous = false) {
+  return db.prepare(`SELECT * FROM espaces ${tous ? '' : 'WHERE actif = 1'} ORDER BY ordre, id`).all();
+}
+
+// Personnes qui comptent dans les places du jour
+function occupation(db, date) {
+  const r = db.prepare(`
+    SELECT COALESCE(SUM(r.personnes), 0) n FROM reservations r
+    JOIN produits p ON p.handle = r.produit
+    WHERE r.date = ? AND r.statut = 'confirmee' AND p.compte_place = 1`).get(date);
+  return r.n;
+}
+
+// Espaces de nuit occupés la nuit du `date` (départ le lendemain à 11h)
+function espacesOccupes(db, date) {
+  return db.prepare(`SELECT DISTINCT espace_id FROM reservations
+    WHERE date = ? AND statut = 'confirmee' AND espace_id IS NOT NULL`).all(date).map((r) => r.espace_id);
+}
+
+function encadrement(db, n) {
+  const s = settings(db);
+  const regles = [...s.encadrement].sort((a, b) => a.max - b.max);
+  for (const r of regles) if (n <= r.max) return { ...r, depasse: false };
+  const last = regles[regles.length - 1];
+  return { ...last, depasse: true };
+}
+
+/**
+ * Peut-on réserver ce produit ce jour-là ?
+ * opts: { personnes, espaceNom, horsCapacite }
+ * Retourne { ok, raison, espace_id }
+ */
+function verifier(db, date, handle, opts = {}) {
+  const s = settings(db);
+  const p = produit(db, handle);
+  if (!p) return { ok: false, raison: 'Ce parcours ne se réserve pas en ligne.' };
+  const personnes = opts.personnes || 1;
+  if (!opts.horsCapacite) {
+    if (date < today()) return { ok: false, raison: 'Cette date est passée.' };
+    if (!s.jours_ouverts.includes(weekday(date))) return { ok: false, raison: 'Ankhora est fermé ce jour-là.' };
+    if (p.compte_place && occupation(db, date) + personnes > s.places_par_jour)
+      return { ok: false, raison: 'Cette journée est complète.' };
+  }
+  let espace_id = null;
+  if (p.nuit) {
+    const libres = espaces(db).filter((e) => !espacesOccupes(db, date).includes(e.id));
+    let choix;
+    if (opts.espaceNom) {
+      choix = espaces(db).find((e) => e.nom === opts.espaceNom);
+      if (!choix) return { ok: false, raison: `L’espace « ${opts.espaceNom} » n’existe pas.` };
+      if (!opts.horsCapacite && !libres.some((e) => e.id === choix.id))
+        return { ok: false, raison: `${choix.nom} est déjà réservé cette nuit-là.` };
+    } else {
+      choix = libres[0];
+      if (!choix && !opts.horsCapacite) return { ok: false, raison: 'Aucun espace de nuit libre cette nuit-là.' };
+    }
+    espace_id = choix ? choix.id : null;
+  }
+  return { ok: true, espace_id };
+}
+
+// Jours ouverts des prochaines semaines, avec ce qui reste
+function calendrier(db, handle, espaceNom) {
+  const s = settings(db);
+  const out = [];
+  const start = today();
+  for (let i = 0; i <= s.horizon_jours; i++) {
+    const date = addDays(start, i);
+    const ouvert = s.jours_ouverts.includes(weekday(date));
+    const v = ouvert ? verifier(db, date, handle, { espaceNom }) : { ok: false };
+    out.push({ date, ouvert, ok: v.ok, restant: Math.max(0, s.places_par_jour - occupation(db, date)) });
+  }
+  return out;
+}
+
+function reserver(db, r) {
+  const v = verifier(db, r.date, r.produit, { personnes: r.personnes, espaceNom: r.espaceNom, horsCapacite: r.horsCapacite });
+  if (!v.ok) return v;
+  if (r.ligne_id) {
+    const deja = db.prepare(`SELECT COUNT(*) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`).get(r.ligne_id).n;
+    if (deja >= (r.quantite || 1)) return { ok: false, raison: 'Ce parcours est déjà réservé.' };
+  }
+  const info = db.prepare(`INSERT INTO reservations
+    (date, produit, etat, espace_id, nom, courriel, telephone, commande, ligne_id, personnes, source, hors_capacite, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    r.date, r.produit, r.etat || null, v.espace_id, r.nom, r.courriel || null, r.telephone || null,
+    r.commande || null, r.ligne_id || null, r.personnes || 1, r.source, r.horsCapacite ? 1 : 0, r.note || null);
+  return { ok: true, id: Number(info.lastInsertRowid) };
+}
+
+function journee(db, date) {
+  const rows = db.prepare(`
+    SELECT r.*, p.nom produit_nom, p.compte_place, e.nom espace_nom FROM reservations r
+    JOIN produits p ON p.handle = r.produit LEFT JOIN espaces e ON e.id = r.espace_id
+    WHERE r.date = ? AND r.statut = 'confirmee' ORDER BY r.cree_le`).all(date);
+  // Départs du matin : nuits de la veille
+  const departs = db.prepare(`
+    SELECT r.nom, e.nom espace_nom FROM reservations r JOIN espaces e ON e.id = r.espace_id
+    WHERE r.date = ? AND r.statut = 'confirmee'`).all(addDays(date, -1));
+  const n = occupation(db, date);
+  return { date, rows, departs, n, places: settings(db).places_par_jour, encadrement: encadrement(db, n) };
+}
+
+module.exports = { today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };

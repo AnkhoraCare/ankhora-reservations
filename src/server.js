@@ -1,0 +1,335 @@
+// Ankhora Réservations : serveur web (Node 22, aucun module externe).
+'use strict';
+const http = require('node:http');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { open, settings, setSetting } = require('./db');
+const L = require('./logic');
+const shopify = require('./shopify');
+const { esc, page } = require('./views');
+
+const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ankhora.db');
+const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const STAFF_PASSWORD = process.env.STAFF_PASSWORD || '';
+const PHONE = '450 324-0369';
+
+function createApp(db) {
+  // Commandes retrouvées, gardées 30 minutes le temps de réserver
+  const sessions = new Map();
+  const tries = new Map();
+
+  function newToken(data) {
+    const t = crypto.randomBytes(18).toString('base64url');
+    sessions.set(t, { data, exp: Date.now() + 30 * 60e3 });
+    return t;
+  }
+  function getToken(t) {
+    const s = t && sessions.get(t);
+    if (!s || s.exp < Date.now()) { if (t) sessions.delete(t); return null; }
+    return s.data;
+  }
+
+  function sign(v) { return v + '.' + crypto.createHmac('sha256', SECRET).update(v).digest('base64url'); }
+  function unsign(s) {
+    if (!s) return null;
+    const i = s.lastIndexOf('.');
+    const v = s.slice(0, i);
+    const a = Buffer.from(sign(v)); const b = Buffer.from(s);
+    return a.length === b.length && crypto.timingSafeEqual(a, b) ? v : null;
+  }
+  function cookies(req) {
+    return Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=').map(decodeURIComponent)).filter((x) => x[0]));
+  }
+  function isStaff(req) {
+    const v = unsign(cookies(req).ak_equipe);
+    return v && Number(v) > Date.now();
+  }
+
+  function send(res, status, html, headers = {}) {
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', ...headers });
+    res.end(html);
+  }
+  function redirect(res, to, headers = {}) { res.writeHead(303, { Location: to, ...headers }); res.end(); }
+  async function body(req) {
+    let s = '';
+    for await (const c of req) { s += c; if (s.length > 1e5) throw new Error('trop long'); }
+    return Object.fromEntries(new URLSearchParams(s));
+  }
+
+  // ---------- Pages client ----------
+
+  function formCommande(err, v = {}) {
+    return page('Réserver ma journée', `
+      <p class="lbl">Réserver ma journée</p><h1>Choisissez votre date</h1>
+      <p>Entrez votre numéro de commande et le courriel utilisé lors de l’achat.</p>
+      ${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/reserver" class="card">
+        <label for="c">Numéro de commande</label><input id="c" name="commande" placeholder="AK1001" value="${esc(v.commande)}" required autocomplete="off">
+        <label for="m">Courriel</label><input id="m" name="courriel" type="email" value="${esc(v.courriel)}" required autocomplete="email">
+        <button class="btn">Voir mes parcours</button>
+      </form>
+      <p class="muted">Vous préférez parler à quelqu’un ? Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`);
+  }
+
+  function lignesReservables(cmd) {
+    return cmd.lignes.map((l, i) => {
+      const p = l.handle && L.produit(db, l.handle);
+      if (!p) return null;
+      const faites = db.prepare(`SELECT date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`).all(l.id).map((r) => r.date);
+      const parts = l.variante === 'Default Title' ? [] : l.variante.split(' / ');
+      return { i, l, p, etat: parts[0] || null, espace: p.nuit ? parts[1] || null : null, faites, reste: l.quantite - faites.length };
+    }).filter(Boolean);
+  }
+
+  function pageCommande(t, cmd, msg) {
+    const lignes = lignesReservables(cmd);
+    const items = lignes.map((x) => `
+      <div class="card"><p class="lbl">${esc(x.p.nom)}</p><h3>${esc(x.l.titre)}</h3>
+        ${x.l.variante && x.l.variante !== 'Default Title' ? `<p>${esc(x.l.variante)}</p>` : ''}
+        ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
+        ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
+      </div>`).join('');
+    return page('Vos parcours', `
+      <p class="lbl">Commande ${esc(cmd.name)}</p><h1>Bonjour ${esc(cmd.nom.split(' ')[0])}</h1>
+      ${msg ? `<p class="ok">${msg}</p>` : ''}
+      ${items || `<p class="card">Cette commande ne contient pas de parcours à réserver en ligne. Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`}`);
+  }
+
+  function pageDate(t, x, err) {
+    const cal = L.calendrier(db, x.p.handle, x.espace);
+    const months = [];
+    for (const d of cal) {
+      const key = d.date.slice(0, 7);
+      if (!months.length || months[months.length - 1].key !== key) months.push({ key, days: [] });
+      months[months.length - 1].days.push(d);
+    }
+    const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+    const html = months.map((m) => {
+      const pad = L.weekday(m.days[0].date);
+      const cells = Array(pad).fill('<div></div>').concat(m.days.map((d) => {
+        const n = Number(d.date.slice(8));
+        if (!d.ouvert) return `<div class="day off">${n}</div>`;
+        if (!d.ok) return `<div class="day full">${n}<small>complet</small></div>`;
+        return `<button class="day" name="date" value="${d.date}">${n}<small>${x.p.compte_place ? `${d.restant} place${d.restant > 1 ? 's' : ''}` : 'libre'}</small></button>`;
+      }));
+      return `<div class="month"><h3>${MOIS[Number(m.key.slice(5)) - 1]} ${m.key.slice(0, 4)}</h3><div class="grid">
+        ${['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'].map((j) => `<div class="h">${j}</div>`).join('')}${cells.join('')}</div></div>`;
+    }).join('');
+    return page('Choisir ma date', `
+      <p class="lbl">${esc(x.p.nom)}${x.etat ? ' · ' + esc(x.etat) : ''}${x.espace ? ' · ' + esc(x.espace) : ''}</p>
+      <h1>Choisissez votre date</h1>
+      ${x.p.nuit ? `<p>Votre nuit commence le jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
+      ${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
+      <p><a href="/reserver/commande?t=${t}">← Retour</a></p>`);
+  }
+
+  // ---------- Pages équipe ----------
+
+  function pageConnexion(err) {
+    return page('Équipe', `<h1>Espace équipe</h1>${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/equipe/connexion" class="card"><label for="p">Mot de passe</label>
+      <input id="p" type="password" name="motdepasse" required autocomplete="current-password"><button class="btn">Entrer</button></form>`, { equipe: false });
+  }
+
+  function pageJournee(date, msg, err) {
+    const j = L.journee(db, date);
+    const s = settings(db);
+    const strip = Array.from({ length: 21 }, (_, i) => L.addDays(L.today(), i)).map((d) => {
+      const n = L.occupation(db, d);
+      const ouvert = s.jours_ouverts.includes(L.weekday(d));
+      return `<a href="/equipe?date=${d}" class="${d === date ? 'cur' : ''} ${n > s.places_par_jour ? 'warn' : ''}">${L.JOURS[L.weekday(d)].slice(0, 3)} ${Number(d.slice(8))}<br>${ouvert ? `${n}/${s.places_par_jour}` : 'fermé'}</a>`;
+    }).join('');
+    const enc = j.encadrement;
+    const rows = j.rows.map((r) => `<tr>
+      <td><b>${esc(r.nom)}</b>${r.personnes > 1 ? ` <span class="pill">${r.personnes} pers.</span>` : ''}<br><span class="muted">${esc(r.telephone || '')} ${esc(r.courriel || '')}</span></td>
+      <td>${esc(r.produit_nom)}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}</td>
+      <td>${r.espace_nom ? `<span class="pill pill--e">${esc(r.espace_nom)}</span>` : ''}${r.compte_place ? '' : '<span class="pill">hors des places</span>'}${r.hors_capacite ? '<span class="pill pill--e">ajout manuel</span>' : ''}</td>
+      <td>${esc(r.commande || '')}<br><span class="muted">${r.source === 'client' ? 'en ligne' : 'équipe'}</span>${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ''}</td>
+      <td><form method="post" action="/equipe/annuler" onsubmit="return confirm('Annuler cette réservation ?')"><input type="hidden" name="id" value="${r.id}"><input type="hidden" name="date" value="${date}"><button class="btn btn--line btn--sm">Annuler</button></form></td></tr>`).join('');
+    const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
+    const esp = L.espaces(db);
+    return page('Journée', `
+      <p class="lbl">Tableau de gestion</p><h1>${esc(L.longDate(date))}</h1>
+      ${msg ? `<p class="ok">${esc(msg)}</p>` : ''}${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <div class="strip">${strip}</div>
+      <div class="stats">
+        <div class="stat"><span class="lbl">Personnes</span><b>${j.n} / ${j.places}</b></div>
+        <div class="stat"><span class="lbl">Encadrement</span><b>${enc.accueil} + ${enc.plancher}</b><span class="muted">accueil + plancher</span></div>
+        <div class="stat"><span class="lbl">Espaces de nuit</span><b>${j.rows.filter((r) => r.espace_nom).length} / ${esp.length}</b></div>
+        <div class="stat"><span class="lbl">Départs à ${esc(s.heure_depart_immersion)}</span><b>${j.departs.length}</b><span class="muted">${j.departs.map((d) => esc(d.nom)).join(', ')}</span></div>
+      </div>
+      ${j.n > j.places ? `<p class="err">Plus de ${j.places} personnes : prévoir ${enc.accueil} à l’accueil et ${enc.plancher} au plancher${enc.depasse ? ' (au-delà de la grille)' : ''}.</p>` : ''}
+      ${j.rows.length ? `<table><tr><th>Client</th><th>Parcours</th><th>Espace</th><th>Commande</th><th></th></tr>${rows}</table>` : '<p class="card">Aucune réservation ce jour-là.</p>'}
+      <h2 style="margin-top:36px">Ajouter une réservation</h2>
+      <form method="post" action="/equipe/reserver" class="card">
+        <div class="row2">
+          <div><label>Date</label><input type="date" name="date" value="${date}" required></div>
+          <div><label>Parcours</label><select name="produit">${produits.map((p) => `<option value="${esc(p.handle)}">${esc(p.nom)}</option>`).join('')}</select></div>
+          <div><label>Nom</label><input name="nom" required></div>
+          <div><label>Téléphone</label><input name="telephone"></div>
+          <div><label>Courriel</label><input name="courriel" type="email"></div>
+          <div><label>Nombre de personnes</label><input name="personnes" type="number" min="1" max="20" value="1"></div>
+          <div><label>État</label><select name="etat"><option value=""></option>${['Clarté mentale', 'Recharge & Vitalité', 'Calme & Régulation', 'Ancrage & Équilibre', 'Optimisation & Performance'].map((e) => `<option>${esc(e)}</option>`).join('')}</select></div>
+          <div><label>Espace de nuit (Immersion, VIP)</label><select name="espace"><option value="">Le premier libre</option>${esp.map((e) => `<option>${esc(e.nom)}</option>`).join('')}</select></div>
+          <div><label>Numéro de commande</label><input name="commande" placeholder="AK1001"></div>
+          <div><label>Note</label><input name="note"></div>
+        </div>
+        <label><input type="checkbox" name="hors" value="1">Réserver même si la journée est complète ou fermée</label>
+        <button class="btn">Ajouter</button>
+      </form>`, { equipe: true });
+  }
+
+  function pageReglages(msg) {
+    const s = settings(db);
+    const esp = L.espaces(db, true);
+    const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
+    return page('Réglages', `
+      <p class="lbl">Réglages</p><h1>Réglages</h1>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
+      <form method="post" action="/equipe/reglages" class="card">
+        <h2>Journée</h2>
+        <div class="row2">
+          <div><label>Places par jour</label><input type="number" name="places" min="1" max="60" value="${s.places_par_jour}"></div>
+          <div><label>Réservations ouvertes jusqu’à (jours)</label><input type="number" name="horizon" min="7" max="365" value="${s.horizon_jours}"></div>
+          <div><label>Heure de départ Immersion</label><input name="depart" value="${esc(s.heure_depart_immersion)}"></div>
+        </div>
+        <label>Jours ouverts</label>
+        <p>${L.JOURS.map((j, i) => `<label style="display:inline-block;font-weight:400;margin-right:14px"><input type="checkbox" name="jour${i}" value="1" ${s.jours_ouverts.includes(i) ? 'checked' : ''}>${j}</label>`).join('')}</p>
+        <h2 style="margin-top:24px">Encadrement</h2>
+        <table><tr><th>Jusqu’à (personnes)</th><th>Accueil</th><th>Plancher</th></tr>
+        ${s.encadrement.map((r, i) => `<tr><td><input type="number" name="enc_max${i}" value="${r.max}"></td><td><input type="number" name="enc_acc${i}" value="${r.accueil}"></td><td><input type="number" name="enc_pla${i}" value="${r.plancher}"></td></tr>`).join('')}
+        </table>
+        <h2 style="margin-top:24px">Espaces de nuit</h2>
+        <table><tr><th>Nom</th><th>Actif</th></tr>
+        ${esp.map((e) => `<tr><td><input name="esp_nom${e.id}" value="${esc(e.nom)}"></td><td><input type="checkbox" name="esp_actif${e.id}" value="1" ${e.actif ? 'checked' : ''}></td></tr>`).join('')}
+        <tr><td><input name="esp_nouveau" placeholder="Ajouter un espace"></td><td></td></tr></table>
+        <h2 style="margin-top:24px">Parcours</h2>
+        <table><tr><th>Nom</th><th>Compte dans les places</th><th>Utilise un espace de nuit</th></tr>
+        ${produits.map((p, i) => `<tr><td><input name="p_nom${i}" value="${esc(p.nom)}"><input type="hidden" name="p_h${i}" value="${esc(p.handle)}"><br><span class="muted">${esc(p.handle)}</span></td>
+          <td><input type="checkbox" name="p_place${i}" value="1" ${p.compte_place ? 'checked' : ''}></td><td><input type="checkbox" name="p_nuit${i}" value="1" ${p.nuit ? 'checked' : ''}></td></tr>`).join('')}
+        </table>
+        <button class="btn">Enregistrer</button>
+      </form>`, { equipe: true });
+  }
+
+  function saveReglages(f) {
+    const int = (v, d) => (Number.isFinite(Number(v)) && v !== '' ? Math.round(Number(v)) : d);
+    const s = settings(db);
+    setSetting(db, 'places_par_jour', int(f.places, s.places_par_jour));
+    setSetting(db, 'horizon_jours', int(f.horizon, s.horizon_jours));
+    setSetting(db, 'heure_depart_immersion', (f.depart || s.heure_depart_immersion).slice(0, 20));
+    setSetting(db, 'jours_ouverts', [0, 1, 2, 3, 4, 5, 6].filter((i) => f['jour' + i]));
+    setSetting(db, 'encadrement', s.encadrement.map((r, i) => ({ max: int(f['enc_max' + i], r.max), accueil: int(f['enc_acc' + i], r.accueil), plancher: int(f['enc_pla' + i], r.plancher) })));
+    for (const e of L.espaces(db, true)) {
+      const nom = (f['esp_nom' + e.id] || '').trim();
+      db.prepare('UPDATE espaces SET nom = ?, actif = ? WHERE id = ?').run(nom || e.nom, f['esp_actif' + e.id] ? 1 : 0, e.id);
+    }
+    if ((f.esp_nouveau || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f.esp_nouveau.trim());
+    for (let i = 0; f['p_h' + i]; i++) {
+      db.prepare('UPDATE produits SET nom = ?, compte_place = ?, nuit = ? WHERE handle = ?')
+        .run((f['p_nom' + i] || '').trim() || f['p_h' + i], f['p_place' + i] ? 1 : 0, f['p_nuit' + i] ? 1 : 0, f['p_h' + i]);
+    }
+  }
+
+  // ---------- Routeur ----------
+
+  return async function handler(req, res) {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname.replace(/\/+$/, '') || '/';
+    try {
+      if (p === '/sante') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+      if (p === '/') return redirect(res, '/reserver');
+
+      // Client
+      if (p === '/reserver' && req.method === 'GET') return send(res, 200, formCommande());
+      if (p === '/reserver' && req.method === 'POST') {
+        const f = await body(req);
+        const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+        const k = String(ip).split(',')[0];
+        const t = tries.get(k) || { n: 0, exp: Date.now() + 15 * 60e3 };
+        if (t.exp < Date.now()) { t.n = 0; t.exp = Date.now() + 15 * 60e3; }
+        if (++t.n > 10) { tries.set(k, t); return send(res, 429, formCommande('Trop d’essais. Réessayez dans 15 minutes ou appelez-nous.', f)); }
+        tries.set(k, t);
+        if (!shopify.configured()) return send(res, 503, formCommande(`La réservation en ligne s’ouvre bientôt. D’ici là, appelez-nous au ${PHONE}.`, f));
+        let cmd;
+        try { cmd = await shopify.trouverCommande(f.commande, f.courriel); } catch (e) {
+          console.error(e); return send(res, 502, formCommande(`Nous n’arrivons pas à vérifier votre commande en ce moment. Réessayez, ou appelez-nous au ${PHONE}.`, f));
+        }
+        if (!cmd) return send(res, 404, formCommande('Nous ne trouvons pas cette commande avec ce courriel. Vérifiez le numéro (il commence par AK) et le courriel utilisé lors de l’achat.', f));
+        return redirect(res, '/reserver/commande?t=' + newToken(cmd));
+      }
+      if (p === '/reserver/commande') {
+        const t = url.searchParams.get('t'); const cmd = getToken(t);
+        if (!cmd) return redirect(res, '/reserver');
+        return send(res, 200, pageCommande(t, cmd));
+      }
+      if (p === '/reserver/date') {
+        const t = url.searchParams.get('t'); const cmd = getToken(t);
+        if (!cmd) return redirect(res, '/reserver');
+        const x = lignesReservables(cmd).find((y) => String(y.i) === url.searchParams.get('l'));
+        if (!x || x.reste < 1) return redirect(res, '/reserver/commande?t=' + t);
+        return send(res, 200, pageDate(t, x));
+      }
+      if (p === '/reserver/confirmer' && req.method === 'POST') {
+        const f = await body(req); const cmd = getToken(f.t);
+        if (!cmd) return redirect(res, '/reserver');
+        const x = lignesReservables(cmd).find((y) => String(y.i) === f.l);
+        if (!x || x.reste < 1) return redirect(res, '/reserver/commande?t=' + f.t);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.'));
+        const r = L.reserver(db, {
+          date: f.date, produit: x.p.handle, etat: x.etat, espaceNom: x.espace, nom: cmd.nom, courriel: cmd.email,
+          telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, source: 'client',
+        });
+        if (!r.ok) return send(res, 409, pageDate(f.t, x, r.raison));
+        return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>. Nous avons hâte de vous recevoir.`));
+      }
+
+      // Équipe
+      if (p === '/equipe/connexion' && req.method === 'POST') {
+        const f = await body(req);
+        const a = Buffer.from(String(f.motdepasse || '')); const b = Buffer.from(STAFF_PASSWORD);
+        if (!STAFF_PASSWORD || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return send(res, 401, pageConnexion('Mot de passe incorrect.'));
+        const v = sign(String(Date.now() + 12 * 3600e3));
+        return redirect(res, '/equipe', { 'Set-Cookie': `ak_equipe=${encodeURIComponent(v)}; Path=/equipe; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` });
+      }
+      if (p.startsWith('/equipe')) {
+        if (p === '/equipe/deconnexion') return redirect(res, '/equipe', { 'Set-Cookie': 'ak_equipe=; Path=/equipe; Max-Age=0' });
+        if (!isStaff(req)) return send(res, 200, pageConnexion());
+        if (p === '/equipe') {
+          const d = url.searchParams.get('date');
+          return send(res, 200, pageJournee(/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : L.today(), url.searchParams.get('ok')));
+        }
+        if (p === '/equipe/reserver' && req.method === 'POST') {
+          const f = await body(req);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '') || !(f.nom || '').trim()) return send(res, 400, pageJournee(L.today(), null, 'Date et nom obligatoires.'));
+          const r = L.reserver(db, {
+            date: f.date, produit: f.produit, etat: f.etat, espaceNom: f.espace || null, nom: f.nom.trim(), courriel: f.courriel,
+            telephone: f.telephone, commande: (f.commande || '').trim().toUpperCase() || null, personnes: Math.max(1, Math.min(20, Number(f.personnes) || 1)),
+            note: f.note, source: 'equipe', horsCapacite: Boolean(f.hors),
+          });
+          if (!r.ok) return send(res, 409, pageJournee(f.date, null, r.raison + ' Cochez « Réserver même si… » pour passer outre.'));
+          return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation ajoutée.')}`);
+        }
+        if (p === '/equipe/annuler' && req.method === 'POST') {
+          const f = await body(req);
+          db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
+          return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
+        }
+        if (p === '/equipe/reglages' && req.method === 'GET') return send(res, 200, pageReglages());
+        if (p === '/equipe/reglages' && req.method === 'POST') { saveReglages(await body(req)); return send(res, 200, pageReglages('Réglages enregistrés.')); }
+      }
+      return send(res, 404, page('Introuvable', '<h1>Page introuvable</h1><p><a href="/reserver">Réserver ma journée</a></p>'));
+    } catch (e) {
+      console.error(e);
+      return send(res, 500, page('Erreur', `<h1>Un problème est survenu</h1><p>Réessayez, ou appelez-nous au ${PHONE}.</p>`));
+    }
+  };
+}
+
+if (require.main === module) {
+  const db = open(DB_FILE);
+  const port = Number(process.env.PORT) || 3000;
+  http.createServer(createApp(db)).listen(port, () => console.log(`Ankhora Réservations sur le port ${port}`));
+}
+
+module.exports = { createApp };

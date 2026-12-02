@@ -1,0 +1,12 @@
+{
+  "name": "ankhora-reservations",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Réservations Ankhora : places du jour, espaces de nuit, tableau de gestion",
+  "main": "src/server.js",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "test": "node --no-warnings test/run.js"
+  }
+}
