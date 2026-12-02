@@ -164,4 +164,22 @@ function importer(db, data) {
   return out;
 }
 
-module.exports = { jour, setJour, importer, today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };
+// Modifier une réservation (date, parcours, état, espace, coordonnées, note)
+function modifier(db, id, c, horsCapacite) {
+  const cur = db.prepare(`SELECT * FROM reservations WHERE id = ? AND statut = 'confirmee'`).get(id);
+  if (!cur) return { ok: false, raison: 'Réservation introuvable.' };
+  const n = { ...cur, ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) };
+  db.prepare(`UPDATE reservations SET statut = 'modif' WHERE id = ?`).run(id);
+  const v = verifier(db, n.date, n.produit, { personnes: Number(n.personnes) || 1, espaceNom: c.espaceNom || null, horsCapacite });
+  db.prepare(`UPDATE reservations SET statut = 'confirmee' WHERE id = ?`).run(id);
+  if (!v.ok) return v;
+  let espace_id = v.espace_id;
+  if (produit(db, n.produit).nuit && !c.espaceNom && cur.espace_id && cur.date === n.date) espace_id = cur.espace_id;
+  db.prepare(`UPDATE reservations SET date = ?, produit = ?, etat = ?, espace_id = ?, nom = ?, courriel = ?, telephone = ?,
+    commande = ?, personnes = ?, note = ?, hors_capacite = ? WHERE id = ?`).run(
+    n.date, n.produit, n.etat || null, espace_id, n.nom, n.courriel || null, n.telephone || null, n.commande || null,
+    Number(n.personnes) || 1, n.note || null, horsCapacite ? 1 : cur.hors_capacite, id);
+  return { ok: true };
+}
+
+module.exports = { modifier, jour, setJour, importer, today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };

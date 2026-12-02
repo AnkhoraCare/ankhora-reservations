@@ -147,7 +147,7 @@ function createApp(db) {
       <td>${esc(r.produit_nom)}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}</td>
       <td>${r.espace_nom ? `<span class="pill pill--e">${esc(r.espace_nom)}</span>` : ''}${r.compte_place ? '' : '<span class="pill">hors des places</span>'}${r.hors_capacite ? '<span class="pill pill--e">ajout manuel</span>' : ''}</td>
       <td>${esc(r.commande || '')}<br><span class="muted">${r.source === 'client' ? 'en ligne' : 'équipe'}</span>${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ''}</td>
-      <td><form method="post" action="/equipe/annuler" onsubmit="return confirm('Annuler cette réservation ?')"><input type="hidden" name="id" value="${r.id}"><input type="hidden" name="date" value="${date}"><button class="btn btn--line btn--sm">Annuler</button></form></td></tr>`).join('');
+      <td><a class="btn btn--line btn--sm" href="/equipe/modifier?id=${r.id}">Modifier</a> <form style="display:inline" method="post" action="/equipe/annuler" onsubmit="return confirm('Annuler cette réservation ?')"><input type="hidden" name="id" value="${r.id}"><input type="hidden" name="date" value="${date}"><button class="btn btn--line btn--sm">Annuler</button></form></td></tr>`).join('');
     const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
     const esp = L.espaces(db);
     return page('Journée', `
@@ -186,6 +186,30 @@ function createApp(db) {
         <label><input type="checkbox" name="hors" value="1">Réserver même si la journée est complète ou fermée</label>
         <button class="btn">Ajouter</button>
       </form>`, { equipe: true });
+  }
+
+  const ETATS = ['Clarté mentale', 'Recharge & Vitalité', 'Calme & Régulation', 'Ancrage & Équilibre', 'Optimisation & Performance'];
+  function pageModifier(r, err) {
+    const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
+    const esp = L.espaces(db);
+    const cur = r.espace_id && db.prepare('SELECT nom FROM espaces WHERE id = ?').get(r.espace_id);
+    const opt = (v, sel) => `<option ${v === sel ? 'selected' : ''}>${esc(v)}</option>`;
+    return page('Modifier', `<p class="lbl">Modifier la réservation</p><h1>${esc(r.nom)}</h1>${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/equipe/modifier" class="card"><input type="hidden" name="id" value="${r.id}">
+      <div class="row2">
+        <div><label>Date</label><input type="date" name="date" value="${r.date}" required></div>
+        <div><label>Parcours</label><select name="produit">${produits.map((p) => `<option value="${esc(p.handle)}" ${p.handle === r.produit ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}</select></div>
+        <div><label>Nom</label><input name="nom" value="${esc(r.nom)}" required></div>
+        <div><label>Téléphone</label><input name="telephone" value="${esc(r.telephone || '')}"></div>
+        <div><label>Courriel</label><input name="courriel" type="email" value="${esc(r.courriel || '')}"></div>
+        <div><label>Nombre de personnes</label><input name="personnes" type="number" min="1" max="20" value="${r.personnes}"></div>
+        <div><label>État</label><select name="etat"><option value=""></option>${ETATS.map((e) => opt(e, r.etat)).join('')}</select></div>
+        <div><label>Espace de nuit</label><select name="espace"><option value="">${cur ? 'Garder : ' + esc(cur.nom) : 'Le premier libre'}</option>${esp.map((e) => `<option>${esc(e.nom)}</option>`).join('')}</select></div>
+        <div><label>Numéro de commande</label><input name="commande" value="${esc(r.commande || '')}"></div>
+      </div>
+      <label>Note</label><textarea name="note" rows="4">${esc(r.note || '')}</textarea>
+      <label><input type="checkbox" name="hors" value="1" ${r.hors_capacite ? 'checked' : ''}>Accepter même si la journée est complète ou fermée</label>
+      <button class="btn">Enregistrer</button> <a class="btn btn--line" href="/equipe?date=${r.date}">Retour</a></form>`, { equipe: true });
   }
 
   function pageReglages(msg) {
@@ -317,6 +341,24 @@ function createApp(db) {
           });
           if (!r.ok) return send(res, 409, pageJournee(f.date, null, r.raison + ' Cochez « Réserver même si… » pour passer outre.'));
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation ajoutée.')}`);
+        }
+        if (p === '/equipe/modifier' && req.method === 'GET') {
+          const r = db.prepare(`SELECT * FROM reservations WHERE id = ? AND statut = 'confirmee'`).get(Number(url.searchParams.get('id')));
+          return r ? send(res, 200, pageModifier(r)) : redirect(res, '/equipe');
+        }
+        if (p === '/equipe/modifier' && req.method === 'POST') {
+          const f = await body(req);
+          const id = Number(f.id);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '') || !(f.nom || '').trim()) return redirect(res, '/equipe/modifier?id=' + id);
+          const v = L.modifier(db, id, {
+            date: f.date, produit: f.produit, etat: f.etat, espaceNom: f.espace || null, nom: f.nom.trim(), courriel: f.courriel,
+            telephone: f.telephone, commande: (f.commande || '').trim().toUpperCase(), personnes: f.personnes, note: f.note,
+          }, Boolean(f.hors));
+          if (!v.ok) {
+            const r = db.prepare('SELECT * FROM reservations WHERE id = ?').get(id);
+            return send(res, 409, pageModifier(r || { id, nom: f.nom, date: f.date }, v.raison));
+          }
+          return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation modifiée.')}`);
         }
         if (p === '/equipe/annuler' && req.method === 'POST') {
           const f = await body(req);

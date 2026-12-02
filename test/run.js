@@ -61,6 +61,12 @@ assert.deepStrictEqual(L.importer(db, imp).deja, 2);
 assert.strictEqual(L.jour(db, '2026-12-03').bloque, 1);
 assert.strictEqual(L.jour(db, '2026-12-03').note, 'fermer · marché');
 
+// Modifier
+const idM = L.reserver(db, { date: d2, produit: 'nuit-seule', nom: 'Mod', source: 'equipe', horsCapacite: true }).id;
+assert.ok(L.modifier(db, idM, { produit: 'ankhora-exploration', etat: 'Calme & Régulation' }, true).ok);
+const rm = db.prepare('SELECT * FROM reservations WHERE id = ?').get(idM);
+assert.strictEqual(rm.produit, 'ankhora-exploration'); assert.strictEqual(rm.etat, 'Calme & Régulation');
+
 // Réglage modifiable
 setSetting(db, 'places_par_jour', 14);
 assert.ok(L.reserver(db, { date: d, produit: 'ankhora-signature', nom: 'Après réglage', source: 'client' }).ok);
@@ -114,6 +120,12 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok(html.includes('Anne Test') && html.includes('L’Expansive'));
   r = await post('/equipe/reserver', { date: m[1], produit: 'ankhora-signature', nom: 'Walk-in', personnes: '2' }, { cookie });
   assert.strictEqual(r.status, 303);
+  const rid = db2.prepare("SELECT id FROM reservations WHERE nom = 'Walk-in'").get().id;
+  html = await (await fetch(`${base}/equipe/modifier?id=${rid}`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Modifier la réservation'));
+  r = await post('/equipe/modifier', { id: String(rid), date: m[1], produit: 'ankhora-exploration', nom: 'Walk-in modifié', personnes: '2', hors: '1' }, { cookie });
+  assert.strictEqual(r.status, 303);
+  assert.strictEqual(db2.prepare('SELECT nom FROM reservations WHERE id = ?').get(rid).nom, 'Walk-in modifié');
   r = await post('/equipe/jour', { date: m[1], bloque: '1', note: 'Formation massage' }, { cookie });
   assert.strictEqual(r.status, 303);
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
