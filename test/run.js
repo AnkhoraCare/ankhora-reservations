@@ -67,6 +67,17 @@ assert.ok(L.modifier(db, idM, { produit: 'ankhora-exploration', etat: 'Calme & R
 const rm = db.prepare('SELECT * FROM reservations WHERE id = ?').get(idM);
 assert.strictEqual(rm.produit, 'ankhora-exploration'); assert.strictEqual(rm.etat, 'Calme & Régulation');
 
+// Repas
+const R = require('../src/repas'); R.init(db);
+const idR = L.reserver(db, { date: d2, produit: 'ankhora-signature', nom: 'Repas', source: 'equipe', horsCapacite: true }).id;
+R.remplacer(db, idR, R.depuisFormulaire({ repas_diner_0: 'Poké saumon', repas_diner_0_q: '2', repas_souper_0: 'Tofu bourguignon', repas_dejeuner_0: 'Petit-déjeuner' }));
+const rc = R.recap(db, d2, L.addDays(d2, 1));
+assert.strictEqual(rc[d2].diner['Poké saumon'].total, 2);
+assert.strictEqual(rc[d2].souper['Tofu bourguignon'].total, 1);
+assert.strictEqual(rc[L.addDays(d2, 1)].dejeuner['Petit-déjeuner'].total, 1, 'déjeuner le lendemain');
+assert.strictEqual(R.commandesPoke(db, L.today()).length, 2);
+assert.ok(L.importer(db, { reservations: [{ cle: 'x1', repas: [{ moment: 'diner', choix: 'Poké tofu' }] }] }).deja === 1);
+
 // Réglage modifiable
 setSetting(db, 'places_par_jour', 14);
 assert.ok(L.reserver(db, { date: d, produit: 'ankhora-signature', nom: 'Après réglage', source: 'client' }).ok);
@@ -123,7 +134,11 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const rid = db2.prepare("SELECT id FROM reservations WHERE nom = 'Walk-in'").get().id;
   html = await (await fetch(`${base}/equipe/modifier?id=${rid}`, { headers: { cookie } })).text();
   assert.ok(html.includes('Modifier la réservation'));
-  r = await post('/equipe/modifier', { id: String(rid), date: m[1], produit: 'ankhora-exploration', nom: 'Walk-in modifié', personnes: '2', hors: '1' }, { cookie });
+  r = await post('/equipe/modifier', { id: String(rid), date: m[1], produit: 'ankhora-exploration', nom: 'Walk-in modifié', personnes: '2', hors: '1', repas_diner_0: 'Poké saumon', repas_diner_0_q: '2' }, { cookie });
+  html = await (await fetch(`${base}/equipe/cuisine?du=${m[1]}&au=${m[1]}`, { headers: { cookie } })).text();
+  assert.ok(html.includes('2 × Poké saumon'), 'cuisine');
+  html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Repas du jour'));
   assert.strictEqual(r.status, 303);
   assert.strictEqual(db2.prepare('SELECT nom FROM reservations WHERE id = ?').get(rid).nom, 'Walk-in modifié');
   r = await post('/equipe/jour', { date: m[1], bloque: '1', note: 'Formation massage' }, { cookie });

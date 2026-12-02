@@ -9,6 +9,12 @@ const DEFAULT_SETTINGS = {
   jours_ouverts: [0, 1, 2, 3, 5, 6], // 0 = dimanche … 6 = samedi (fermé le jeudi)
   horizon_jours: 120,
   heure_depart_immersion: '11h',
+  // Menu proposé (modifiable dans les réglages)
+  menu: {
+    diner: ['Poké saumon', 'Poké crevettes', 'Poké tofu', 'Poké poulet', 'Général Tao', 'Soupe repas au poulet', 'Soupe repas végé'],
+    souper: ['Tofu bourguignon', 'Soupe repas au poulet', 'Soupe repas végé'],
+    dejeuner: ['Petit-déjeuner'],
+  },
   // Encadrement selon le nombre de personnes (cahier des charges)
   encadrement: [
     { max: 6, accueil: 1, plancher: 0 },

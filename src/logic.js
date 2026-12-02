@@ -157,8 +157,10 @@ function importer(db, data) {
     setJour(db, d, cur.bloque || n.bloque, [...new Set(texte)].join(' · '));
   }
   for (const r of data.reservations || []) {
-    if (r.cle && db.prepare('SELECT 1 FROM reservations WHERE cle_import = ?').get(r.cle)) { out.deja++; continue; }
+    const ex = r.cle && db.prepare('SELECT id FROM reservations WHERE cle_import = ?').get(r.cle);
+    if (ex) { out.deja++; if (r.repas) require('./repas').remplacer(db, ex.id, r.repas); continue; }
     const v = reserver(db, { ...r, espaceNom: r.espace || null, cle_import: r.cle, source: 'equipe', horsCapacite: true, personnes: r.personnes || 1 });
+    if (v.ok && r.repas) require('./repas').remplacer(db, v.id, r.repas);
     if (v.ok) out.ajoutees++; else out.erreurs.push(`${r.date} ${r.nom} : ${v.raison}`);
   }
   return out;

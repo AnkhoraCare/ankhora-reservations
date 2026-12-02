@@ -6,6 +6,7 @@ const path = require('node:path');
 const { open, settings, setSetting } = require('./db');
 const L = require('./logic');
 const shopify = require('./shopify');
+const R = require('./repas');
 const { esc, page } = require('./views');
 
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ankhora.db');
@@ -14,6 +15,7 @@ const STAFF_PASSWORD = process.env.STAFF_PASSWORD || '';
 const PHONE = '450 324-0369';
 
 function createApp(db) {
+  R.init(db);
   // Commandes retrouvées, gardées 30 minutes le temps de réserver
   const sessions = new Map();
   const tries = new Map();
@@ -144,7 +146,7 @@ function createApp(db) {
     const enc = j.encadrement;
     const rows = j.rows.map((r) => `<tr>
       <td><b>${esc(r.nom)}</b>${r.personnes > 1 ? ` <span class="pill">${r.personnes} pers.</span>` : ''}<br><span class="muted">${esc(r.telephone || '')} ${esc(r.courriel || '')}</span></td>
-      <td>${esc(r.produit_nom)}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}</td>
+      <td>${esc(r.produit_nom)}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}${R.deReservation(db, r.id).map((x) => `<br><span class="pill">${esc(R.MOMENTS.find((m) => m.k === x.moment).nom)} : ${esc(x.choix)}${x.quantite > 1 ? ' ×' + x.quantite : ''}</span>`).join('')}</td>
       <td>${r.espace_nom ? `<span class="pill pill--e">${esc(r.espace_nom)}</span>` : ''}${r.compte_place ? '' : '<span class="pill">hors des places</span>'}${r.hors_capacite ? '<span class="pill pill--e">ajout manuel</span>' : ''}</td>
       <td>${esc(r.commande || '')}<br><span class="muted">${r.source === 'client' ? 'en ligne' : 'équipe'}</span>${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ''}</td>
       <td><a class="btn btn--line btn--sm" href="/equipe/modifier?id=${r.id}">Modifier</a> <form style="display:inline" method="post" action="/equipe/annuler" onsubmit="return confirm('Annuler cette réservation ?')"><input type="hidden" name="id" value="${r.id}"><input type="hidden" name="date" value="${date}"><button class="btn btn--line btn--sm">Annuler</button></form></td></tr>`).join('');
@@ -168,6 +170,7 @@ function createApp(db) {
         <div class="stat"><span class="lbl">Départs à ${esc(s.heure_depart_immersion)}</span><b>${j.departs.length}</b><span class="muted">${j.departs.map((d) => esc(d.nom)).join(', ')}</span></div>
       </div>
       ${j.n > j.places ? `<p class="err">Plus de ${j.places} personnes : prévoir ${enc.accueil} à l’accueil et ${enc.plancher} au plancher${enc.depasse ? ' (au-delà de la grille)' : ''}.</p>` : ''}
+      ${blocRepas(date)}
       ${j.rows.length ? `<table><tr><th>Client</th><th>Parcours</th><th>Espace</th><th>Commande</th><th></th></tr>${rows}</table>` : '<p class="card">Aucune réservation ce jour-là.</p>'}
       <h2 style="margin-top:36px">Ajouter une réservation</h2>
       <form method="post" action="/equipe/reserver" class="card">
@@ -183,9 +186,54 @@ function createApp(db) {
           <div><label>Numéro de commande</label><input name="commande" placeholder="AK1001"></div>
           <div><label>Note</label><input name="note"></div>
         </div>
+        ${champsRepas()}
         <label><input type="checkbox" name="hors" value="1">Réserver même si la journée est complète ou fermée</label>
         <button class="btn">Ajouter</button>
       </form>`, { equipe: true });
+  }
+
+  // Repas servis ce jour-là, regroupés
+  function blocRepas(date) {
+    const j = R.recap(db, date, date)[date];
+    if (!j) return '';
+    return `<div class="card"><p class="lbl">Repas du jour</p>${R.MOMENTS.filter((m) => j[m.k]).map((m) => `<p><b>${m.nom}</b> : ${Object.entries(j[m.k]).map(([c, v]) => `<span class="pill ${c === R.A_CHOISIR ? 'pill--e' : ''}">${v.total} × ${esc(c)}</span>`).join(' ')}</p>`).join('')}</div>`;
+  }
+
+  function pageCuisine(du, au) {
+    const rec = R.recap(db, du, au);
+    const jours = [];
+    for (let d = du; d <= au; d = L.addDays(d, 1)) jours.push(d);
+    const tot = R.totaux(db, du, au);
+    const poke = R.commandesPoke(db, L.today());
+    const cmd = poke.map((c) => `<div class="card"><p class="lbl">Commande de poké bowls · ${esc(L.longDate(c.commande))}</p>
+      <p>Cueillette ${esc(L.longDate(c.cueillette))}, pour les repas du ${esc(L.longDate(c.du))} au ${esc(L.longDate(c.au))}</p>
+      ${c.lignes.length ? c.lignes.map((l) => `<span class="pill">${l.total} × ${esc(l.choix)}</span>`).join(' ') : '<p class="muted">Aucun poké pour l’instant.</p>'}</div>`).join('');
+    const tab = jours.filter((d) => rec[d]).map((d) => `<tr><td><b>${esc(L.longDate(d))}</b></td><td>${R.MOMENTS.filter((m) => rec[d][m.k]).map((m) =>
+      `<p style="margin:0 0 6px"><b>${m.nom}</b><br>${Object.entries(rec[d][m.k]).map(([c, v]) => `<span class="pill ${c === R.A_CHOISIR ? 'pill--e' : ''}">${v.total} × ${esc(c)}</span> <span class="muted">${esc(v.noms.join(', '))}</span>`).join('<br>')}</p>`).join('')}</td></tr>`).join('');
+    return page('Cuisine', `<p class="lbl">Cuisine</p><h1>Repas à préparer</h1>
+      <form method="get" action="/equipe/cuisine" class="card" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div><label style="margin-top:0">Du</label><input type="date" name="du" value="${du}"></div>
+        <div><label style="margin-top:0">Au</label><input type="date" name="au" value="${au}"></div>
+        <button class="btn btn--line" style="margin:0">Afficher</button></form>
+      ${cmd}
+      <div class="card"><p class="lbl">Total de la période</p>${tot.length ? tot.map((l) => `<span class="pill ${l.choix === R.A_CHOISIR ? 'pill--e' : ''}">${l.total} × ${esc(l.choix)}</span>`).join(' ') : '<p class="muted">Aucun repas.</p>'}</div>
+      ${tab ? `<table><tr><th>Jour</th><th>Repas</th></tr>${tab}</table>` : ''}
+      <p class="muted">« À choisir » : le client n’a pas encore choisi son repas.</p>`, { equipe: true });
+  }
+
+  function champsRepas(items = []) {
+    const menu = R.menu(db);
+    return `<h3 style="margin-top:22px">Repas</h3><p class="muted">Le petit-déjeuner est servi le lendemain matin.</p><div class="row2">${R.MOMENTS.map((m) => {
+      const mine = items.filter((i) => i.moment === m.k);
+      return [0, 1].map((n) => {
+        const it = mine[n] || {};
+        const choix = [R.A_CHOISIR, ...(menu[m.k] || [])];
+        if (it.choix && !choix.includes(it.choix)) choix.push(it.choix);
+        return `<div><label>${m.nom}${n ? ' (autre choix)' : ''}</label><div style="display:flex;gap:8px">
+          <select name="repas_${m.k}_${n}"><option value="">Aucun</option>${choix.map((c) => `<option ${c === it.choix ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+          <input name="repas_${m.k}_${n}_q" type="number" min="1" max="20" value="${it.quantite || 1}" style="width:80px" aria-label="Quantité"></div></div>`;
+      }).join('');
+    }).join('')}</div>`;
   }
 
   const ETATS = ['Clarté mentale', 'Recharge & Vitalité', 'Calme & Régulation', 'Ancrage & Équilibre', 'Optimisation & Performance'];
@@ -208,6 +256,7 @@ function createApp(db) {
         <div><label>Numéro de commande</label><input name="commande" value="${esc(r.commande || '')}"></div>
       </div>
       <label>Note</label><textarea name="note" rows="4">${esc(r.note || '')}</textarea>
+      ${champsRepas(R.deReservation(db, r.id))}
       <label><input type="checkbox" name="hors" value="1" ${r.hors_capacite ? 'checked' : ''}>Accepter même si la journée est complète ou fermée</label>
       <button class="btn">Enregistrer</button> <a class="btn btn--line" href="/equipe?date=${r.date}">Retour</a></form>`, { equipe: true });
   }
@@ -235,6 +284,8 @@ function createApp(db) {
         <table><tr><th>Nom</th><th>Actif</th></tr>
         ${esp.map((e) => `<tr><td><input name="esp_nom${e.id}" value="${esc(e.nom)}"></td><td><input type="checkbox" name="esp_actif${e.id}" value="1" ${e.actif ? 'checked' : ''}></td></tr>`).join('')}
         <tr><td><input name="esp_nouveau" placeholder="Ajouter un espace"></td><td></td></tr></table>
+        <h2 style="margin-top:24px">Menu</h2><p class="muted">Un choix par ligne.</p>
+        <div class="row2">${R.MOMENTS.map((m) => `<div><label>${m.nom}</label><textarea name="menu_${m.k}" rows="6">${esc((s.menu[m.k] || []).join('\n'))}</textarea></div>`).join('')}</div>
         <h2 style="margin-top:24px">Parcours</h2>
         <table><tr><th>Nom</th><th>Compte dans les places</th><th>Utilise un espace de nuit</th></tr>
         ${produits.map((p, i) => `<tr><td><input name="p_nom${i}" value="${esc(p.nom)}"><input type="hidden" name="p_h${i}" value="${esc(p.handle)}"><br><span class="muted">${esc(p.handle)}</span></td>
@@ -250,6 +301,8 @@ function createApp(db) {
     setSetting(db, 'places_par_jour', int(f.places, s.places_par_jour));
     setSetting(db, 'horizon_jours', int(f.horizon, s.horizon_jours));
     setSetting(db, 'heure_depart_immersion', (f.depart || s.heure_depart_immersion).slice(0, 20));
+    if (R.MOMENTS.some((m) => f['menu_' + m.k] !== undefined))
+      setSetting(db, 'menu', Object.fromEntries(R.MOMENTS.map((m) => [m.k, String(f['menu_' + m.k] || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)])));
     setSetting(db, 'jours_ouverts', [0, 1, 2, 3, 4, 5, 6].filter((i) => f['jour' + i]));
     setSetting(db, 'encadrement', s.encadrement.map((r, i) => ({ max: int(f['enc_max' + i], r.max), accueil: int(f['enc_acc' + i], r.accueil), plancher: int(f['enc_pla' + i], r.plancher) })));
     for (const e of L.espaces(db, true)) {
@@ -340,6 +393,7 @@ function createApp(db) {
             note: f.note, source: 'equipe', horsCapacite: Boolean(f.hors),
           });
           if (!r.ok) return send(res, 409, pageJournee(f.date, null, r.raison + ' Cochez « Réserver même si… » pour passer outre.'));
+          R.remplacer(db, r.id, R.depuisFormulaire(f));
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation ajoutée.')}`);
         }
         if (p === '/equipe/modifier' && req.method === 'GET') {
@@ -358,12 +412,20 @@ function createApp(db) {
             const r = db.prepare('SELECT * FROM reservations WHERE id = ?').get(id);
             return send(res, 409, pageModifier(r || { id, nom: f.nom, date: f.date }, v.raison));
           }
+          R.remplacer(db, id, R.depuisFormulaire(f));
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation modifiée.')}`);
         }
         if (p === '/equipe/annuler' && req.method === 'POST') {
           const f = await body(req);
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
+        }
+        if (p === '/equipe/cuisine') {
+          const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+          const du = ok(url.searchParams.get('du')) ? url.searchParams.get('du') : L.today();
+          let au = ok(url.searchParams.get('au')) ? url.searchParams.get('au') : L.addDays(du, 13);
+          if (au < du) au = du;
+          return send(res, 200, pageCuisine(du, au));
         }
         if (p === '/equipe/jour' && req.method === 'POST') {
           const f = await body(req);
