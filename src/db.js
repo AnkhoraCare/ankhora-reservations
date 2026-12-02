@@ -7,8 +7,14 @@ const path = require('node:path');
 const DEFAULT_SETTINGS = {
   places_par_jour: 12,
   jours_ouverts: [0, 1, 2, 3, 5, 6], // 0 = dimanche … 6 = samedi (fermé le jeudi)
-  horizon_jours: 120,
+  horizon_jours: 90,
   heure_depart_immersion: '11h',
+  // Repas inclus par parcours (le client les choisit en réservant ; le petit-déjeuner est toujours le même)
+  repas_inclus: {
+    'ankhora-signature': ['diner'],
+    'ankhora-immersion': ['diner', 'souper', 'dejeuner'],
+    'parcours-alta-vip': ['diner', 'souper', 'dejeuner'],
+  },
   // Menu proposé (modifiable dans les réglages)
   menu: {
     diner: ['Poké saumon', 'Poké crevettes', 'Poké tofu', 'Poké poulet', 'Poké Général Tao', 'Soupe repas au poulet', 'Soupe repas végé'],
@@ -34,6 +40,7 @@ const DEFAULT_PRODUITS = [
   { handle: 'ankhora-living', nom: 'Living (visite)', compte_place: 1, nuit: 0 },
   { handle: 'soin-seul', nom: 'Soin seul', compte_place: 0, nuit: 0 },
   { handle: 'nuit-seule', nom: 'Nuit seulement', compte_place: 0, nuit: 1 },
+  { handle: 'ankhora-soin', nom: 'Soin seul (acheté en ligne)', compte_place: 0, nuit: 0 },
 ];
 
 const DEFAULT_ESPACES = ['La Connectée', 'L’Expansive', 'La Vibrante'];
@@ -78,6 +85,8 @@ function open(file) {
     const ip = db.prepare('INSERT INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, ?, ?)');
     for (const p of DEFAULT_PRODUITS) ip.run(p.handle, p.nom, p.compte_place, p.nuit);
   }
+  const ip2 = db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, ?, ?)');
+  for (const p of DEFAULT_PRODUITS) ip2.run(p.handle, p.nom, p.compte_place, p.nuit);
   return db;
 }
 

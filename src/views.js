@@ -55,7 +55,7 @@ th{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--st);
 
 function page(title, body, { equipe = false } = {}) {
   const nav = equipe
-    ? `<nav><a href="/equipe">Journée</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
+    ? `<nav><a href="/equipe">Journée</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
     : `<nav><a href="https://ankhora.care">ankhora.care</a></nav>`;
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Ankhora</title><meta name="robots" content="noindex">

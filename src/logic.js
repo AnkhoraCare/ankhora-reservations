@@ -82,7 +82,7 @@ function verifier(db, date, handle, opts = {}) {
       return { ok: false, raison: 'Cette journée est complète.' };
   }
   let espace_id = null;
-  if (p.nuit) {
+  if (p.nuit || opts.nuit) {
     const libres = espaces(db).filter((e) => !espacesOccupes(db, date).includes(e.id));
     let choix;
     if (opts.espaceNom) {
@@ -100,21 +100,21 @@ function verifier(db, date, handle, opts = {}) {
 }
 
 // Jours ouverts des prochaines semaines, avec ce qui reste
-function calendrier(db, handle, espaceNom) {
+function calendrier(db, handle, espaceNom, nuit) {
   const s = settings(db);
   const out = [];
   const start = today();
   for (let i = 0; i <= s.horizon_jours; i++) {
     const date = addDays(start, i);
     const ouvert = s.jours_ouverts.includes(weekday(date)) && !jour(db, date).bloque;
-    const v = ouvert ? verifier(db, date, handle, { espaceNom }) : { ok: false };
+    const v = ouvert ? verifier(db, date, handle, { espaceNom, nuit }) : { ok: false };
     out.push({ date, ouvert, ok: v.ok, restant: Math.max(0, s.places_par_jour - occupation(db, date)) });
   }
   return out;
 }
 
 function reserver(db, r) {
-  const v = verifier(db, r.date, r.produit, { personnes: r.personnes, espaceNom: r.espaceNom, horsCapacite: r.horsCapacite });
+  const v = verifier(db, r.date, r.produit, { personnes: r.personnes, espaceNom: r.espaceNom, horsCapacite: r.horsCapacite, nuit: r.nuit });
   if (!v.ok) return v;
   if (r.ligne_id) {
     const deja = db.prepare(`SELECT COUNT(*) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`).get(r.ligne_id).n;
@@ -162,6 +162,13 @@ function importer(db, data) {
     const v = reserver(db, { ...r, espaceNom: r.espace || null, cle_import: r.cle, source: 'equipe', horsCapacite: true, personnes: r.personnes || 1 });
     if (v.ok && r.repas) require('./repas').remplacer(db, v.id, r.repas);
     if (v.ok) out.ajoutees++; else out.erreurs.push(`${r.date} ${r.nom} : ${v.raison}`);
+  }
+  const S = require('./soins'); S.init(db);
+  for (const so of data.soins || []) {
+    if (so.cle && db.prepare('SELECT 1 FROM soins WHERE cle_import = ?').get(so.cle)) { out.deja++; continue; }
+    const res = so.reservation && db.prepare('SELECT id, date, nom FROM reservations WHERE cle_import = ?').get(so.reservation);
+    S.ajouter(db, { ...so, reservation_id: res ? res.id : null, date: so.date || (res && res.date), client: so.client || (res && res.nom) });
+    out.ajoutees++;
   }
   return out;
 }

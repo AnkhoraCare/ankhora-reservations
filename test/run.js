@@ -112,13 +112,37 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok(m, 'au moins une date libre');
   r = await post('/reserver/confirmer', { t, l: '0', date: m[1] });
   html = await r.text();
+  assert.ok(html.includes('Votre repas'), 'Immersion : choix du repas');
+  r = await post('/reserver/confirmer', { t, l: '0', date: m[1], repas_ok: '1', repas_diner_0: 'Inventé' });
+  assert.strictEqual(r.status, 400, 'choix hors menu refusé');
+  r = await post('/reserver/confirmer', { t, l: '0', date: m[1], repas_ok: '1', repas_diner_0: 'Poké tofu', repas_souper_0: 'Tofu bourguignon' });
+  html = await r.text();
   assert.strictEqual(r.status, 200);
   assert.ok(html.includes('C’est réservé'));
+  const rp = db2.prepare('SELECT moment, choix, date FROM repas ORDER BY moment').all();
+  assert.deepStrictEqual(rp.map((x) => x.moment + ':' + x.choix), ['dejeuner:Petit-déjeuner', 'diner:Poké tofu', 'souper:Tofu bourguignon']);
   const row = db2.prepare('SELECT r.*, e.nom espace FROM reservations r JOIN espaces e ON e.id = r.espace_id').get();
   assert.strictEqual(row.espace, 'L’Expansive');
   assert.strictEqual(row.etat, 'Calme & Régulation');
   r = await post('/reserver/confirmer', { t, l: '0', date: m[1] });
   assert.strictEqual(r.status, 303, 'plus rien à réserver');
+
+  // Commande avec ajouts : Signature + nuit L'Expansive + crânio 45
+  shopify.trouverCommande = async () => ({ name: 'AK1002', email: 'b@b.c', nom: 'Béa Ajouts', telephone: '', lignes: [
+    { id: 'gid://P', handle: 'ankhora-signature', titre: 'Parcours Signature', variante: 'Clarté mentale', quantite: 1 },
+    { id: 'gid://N', handle: 'ankhora-nuit', titre: 'Nuit à Ankhora', variante: 'La Vibrante', quantite: 1 },
+    { id: 'gid://S', handle: 'ankhora-soin', titre: 'Soin', variante: 'Crânio-sensoriel / 45 min', quantite: 1 }] });
+  r = await post('/reserver', { commande: 'AK1002', courriel: 'b@b.c' });
+  const t2 = new URL(r.headers.get('location'), base).searchParams.get('t');
+  html = await (await fetch(`${base}/reserver/commande?t=${t2}`)).text();
+  assert.ok(html.includes('Crânio-sensoriel 45 min') && html.includes('La Vibrante'), 'ajouts affichés');
+  assert.strictEqual((html.match(/Choisir ma date/g) || []).length, 1, 'un seul parcours à réserver');
+  r = await post('/reserver/confirmer', { t: t2, l: '0', date: m[1], repas_ok: '1', repas_diner_0: 'Poké saumon' });
+  assert.strictEqual(r.status, 200);
+  const rb = db2.prepare("SELECT r.id, e.nom espace FROM reservations r LEFT JOIN espaces e ON e.id = r.espace_id WHERE r.commande = 'AK1002'").get();
+  assert.strictEqual(rb.espace, 'La Vibrante');
+  const so = db2.prepare('SELECT * FROM soins WHERE reservation_id = ?').get(rb.id);
+  assert.strictEqual(so.type + so.duree, 'Crânio-sensoriel45');
 
   // Équipe
   html = await (await fetch(base + '/equipe')).text();
@@ -136,11 +160,23 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok(html.includes('Modifier la réservation'));
   r = await post('/equipe/modifier', { id: String(rid), date: m[1], produit: 'ankhora-exploration', nom: 'Walk-in modifié', personnes: '2', hors: '1', repas_diner_0: 'Poké saumon', repas_diner_0_q: '2' }, { cookie });
   html = await (await fetch(`${base}/equipe/cuisine?du=${m[1]}&au=${m[1]}`, { headers: { cookie } })).text();
-  assert.ok(html.includes('2 × Poké saumon'), 'cuisine');
+  assert.ok(html.includes('3 × Poké saumon'), 'cuisine');
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
   assert.ok(html.includes('Repas du jour'));
   assert.strictEqual(r.status, 303);
   assert.strictEqual(db2.prepare('SELECT nom FROM reservations WHERE id = ?').get(rid).nom, 'Walk-in modifié');
+  // Soins : thérapeute, ajout, assignation
+  r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', th_nouveau: 'Julie', th_jn_3: '1', th_jn_5: '1', th_maxn: '3' }, { cookie });
+  const julie = db2.prepare("SELECT id FROM therapeutes WHERE nom = 'Julie'").get().id;
+  html = await (await fetch(`${base}/equipe/soins?du=${m[1]}&jours=62`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Crânio-sensoriel') && html.includes('Béa Ajouts'), 'soin acheté visible');
+  r = await post('/equipe/soins/ajouter', { date: m[1], type: 'Neurosensoriel Régulation', duree: '90', client: 'Walk-in soin', therapeute: String(julie) }, { cookie });
+  assert.strictEqual(r.status, 303);
+  const sid = db2.prepare("SELECT id FROM soins WHERE client = 'Béa Ajouts'").get().id;
+  r = await post('/equipe/soins/assigner', { id: String(sid), therapeute: String(julie) }, { cookie });
+  assert.strictEqual(db2.prepare('SELECT therapeute_id FROM soins WHERE id = ?').get(sid).therapeute_id, julie);
+  html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Soins du jour'));
   r = await post('/equipe/jour', { date: m[1], bloque: '1', note: 'Formation massage' }, { cookie });
   assert.strictEqual(r.status, 303);
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();

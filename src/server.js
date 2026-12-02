@@ -7,6 +7,8 @@ const { open, settings, setSetting } = require('./db');
 const L = require('./logic');
 const shopify = require('./shopify');
 const R = require('./repas');
+const S = require('./soins');
+const ADDONS = { soin: 'ankhora-soin', nuit: 'ankhora-nuit' };
 const { esc, page } = require('./views');
 
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ankhora.db');
@@ -16,6 +18,7 @@ const PHONE = '450 324-0369';
 
 function createApp(db) {
   R.init(db);
+  S.init(db);
   // Commandes retrouvées, gardées 30 minutes le temps de réserver
   const sessions = new Map();
   const tries = new Map();
@@ -73,14 +76,33 @@ function createApp(db) {
       <p class="muted">Vous préférez parler à quelqu’un ? Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`);
   }
 
+  // Lignes de la commande à réserver. Les ajouts (soins, nuit) se rattachent au parcours de la même commande.
   function lignesReservables(cmd) {
-    return cmd.lignes.map((l, i) => {
-      const p = l.handle && L.produit(db, l.handle);
-      if (!p) return null;
+    const soins = [];
+    let nuit = null;
+    for (const l of cmd.lignes) {
+      if (l.handle === ADDONS.soin) { const v = S.depuisVariante(l.variante); if (v) for (let k = 0; k < l.quantite; k++) soins.push(v); }
+      if (l.handle === ADDONS.nuit) nuit = l.variante && l.variante !== 'Default Title' ? l.variante : 'Le premier libre';
+    }
+    const parcours = cmd.lignes.map((l, i) => ({ l, i, p: l.handle && L.produit(db, l.handle) }))
+      .filter((x) => x.p && x.l.handle !== ADDONS.soin && x.l.handle !== ADDONS.nuit);
+    const lignes = parcours.length ? parcours
+      : cmd.lignes.map((l, i) => ({ l, i, p: l.handle === ADDONS.soin ? L.produit(db, ADDONS.soin) : null })).filter((x) => x.p);
+    return lignes.map(({ l, i, p }, n) => {
       const faites = db.prepare(`SELECT date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`).all(l.id).map((r) => r.date);
       const parts = l.variante === 'Default Title' ? [] : l.variante.split(' / ');
-      return { i, l, p, etat: parts[0] || null, espace: p.nuit ? parts[1] || null : null, faites, reste: l.quantite - faites.length };
-    }).filter(Boolean);
+      const seul = l.handle === ADDONS.soin;
+      const ajoutNuit = n === 0 && nuit && !p.nuit;
+      const espace = p.nuit ? parts[1] || null : ajoutNuit && nuit !== 'Le premier libre' ? nuit : null;
+      return {
+        i, l, p, etat: seul ? null : parts[0] || null, espace, nuit: Boolean(ajoutNuit), faites, reste: l.quantite - faites.length,
+        soins: seul ? [S.depuisVariante(l.variante)].filter(Boolean) : n === 0 ? soins : [],
+      };
+    });
+  }
+
+  function momentsInclus(x) {
+    return (settings(db).repas_inclus || {})[x.p.handle] || [];
   }
 
   function pageCommande(t, cmd, msg) {
@@ -88,6 +110,8 @@ function createApp(db) {
     const items = lignes.map((x) => `
       <div class="card"><p class="lbl">${esc(x.p.nom)}</p><h3>${esc(x.l.titre)}</h3>
         ${x.l.variante && x.l.variante !== 'Default Title' ? `<p>${esc(x.l.variante)}</p>` : ''}
+        ${x.soins.length ? `<p>Soin${x.soins.length > 1 ? 's' : ''} : ${x.soins.map((so) => esc(`${so.type} ${so.duree} min`)).join(', ')}</p>` : ''}
+        ${x.nuit ? `<p>Nuit à Ankhora${x.espace ? ' · ' + esc(x.espace) : ''}</p>` : ''}
         ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
         ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
       </div>`).join('');
@@ -98,7 +122,7 @@ function createApp(db) {
   }
 
   function pageDate(t, x, err) {
-    const cal = L.calendrier(db, x.p.handle, x.espace);
+    const cal = L.calendrier(db, x.p.handle, x.espace, x.nuit);
     const months = [];
     for (const d of cal) {
       const key = d.date.slice(0, 7);
@@ -120,10 +144,25 @@ function createApp(db) {
     return page('Choisir ma date', `
       <p class="lbl">${esc(x.p.nom)}${x.etat ? ' · ' + esc(x.etat) : ''}${x.espace ? ' · ' + esc(x.espace) : ''}</p>
       <h1>Choisissez votre date</h1>
-      ${x.p.nuit ? `<p>Votre nuit commence le jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
+      ${x.p.nuit || x.nuit ? `<p>Votre nuit commence le jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
       <p><a href="/reserver/commande?t=${t}">← Retour</a></p>`);
+  }
+
+  function pageRepasClient(t, x, date, err) {
+    const menu = R.menu(db);
+    const champs = momentsInclus(x).filter((m) => m !== 'dejeuner').map((m) => {
+      const nom = R.MOMENTS.find((y) => y.k === m).nom;
+      return `<label>${nom}</label><select name="repas_${m}_0" required><option value="">Choisissez…</option>${(menu[m] || []).map((c) => `<option>${esc(c)}</option>`).join('')}</select>`;
+    }).join('');
+    return page('Votre repas', `<p class="lbl">${esc(L.longDate(date))}</p><h1>Votre repas</h1>
+      ${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/reserver/confirmer" class="card"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
+      <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1">${champs}
+      ${momentsInclus(x).includes('dejeuner') ? '<p class="muted" style="margin-top:14px">Le petit-déjeuner du lendemain est inclus.</p>' : ''}
+      <button class="btn">Confirmer ma réservation</button></form>
+      <p><a href="/reserver/date?t=${t}&l=${x.i}">← Changer de date</a></p>`);
   }
 
   // ---------- Pages équipe ----------
@@ -170,6 +209,7 @@ function createApp(db) {
         <div class="stat"><span class="lbl">Départs à ${esc(s.heure_depart_immersion)}</span><b>${j.departs.length}</b><span class="muted">${j.departs.map((d) => esc(d.nom)).join(', ')}</span></div>
       </div>
       ${j.n > j.places ? `<p class="err">Plus de ${j.places} personnes : prévoir ${enc.accueil} à l’accueil et ${enc.plancher} au plancher${enc.depasse ? ' (au-delà de la grille)' : ''}.</p>` : ''}
+      ${blocSoins(date)}
       ${blocRepas(date)}
       ${j.rows.length ? `<table><tr><th>Client</th><th>Parcours</th><th>Espace</th><th>Commande</th><th></th></tr>${rows}</table>` : '<p class="card">Aucune réservation ce jour-là.</p>'}
       <h2 style="margin-top:36px">Ajouter une réservation</h2>
@@ -190,6 +230,54 @@ function createApp(db) {
         <label><input type="checkbox" name="hors" value="1">Réserver même si la journée est complète ou fermée</label>
         <button class="btn">Ajouter</button>
       </form>`, { equipe: true });
+  }
+
+  // ---------- Soins ----------
+  function blocSoins(date) {
+    const soins = S.duJour(db, date);
+    const dispo = S.dispo(db, date);
+    if (!soins.length && !dispo.length) return '';
+    return `<div class="card"><p class="lbl">Soins du jour · <a href="/equipe/soins?du=${date}">gérer</a></p>
+      ${soins.map((so) => `<span class="pill ${so.therapeute ? '' : 'pill--e'}">${esc(so.heure || '')} ${esc(so.type)} ${so.duree} min · ${esc(so.client)} · ${esc(so.therapeute || 'à assigner')}</span>`).join(' ') || '<span class="muted">Aucun soin.</span>'}
+      ${dispo.length ? `<p class="muted" style="margin-top:8px">Thérapeutes : ${dispo.map((t) => `${esc(t.nom)} ${t.assignes}/${t.max_par_jour}`).join(' · ')}</p>` : ''}</div>`;
+  }
+
+  function pageSoins(du, jours, msg) {
+    const th = S.therapeutes(db);
+    const blocs = [];
+    for (let i = 0; i < jours; i++) {
+      const d = L.addDays(du, i);
+      const soins = S.duJour(db, d);
+      const dispo = S.dispo(db, d);
+      if (!soins.length && !dispo.length) continue;
+      const cap = dispo.reduce((a, t) => a + t.max_par_jour, 0);
+      const rows = soins.map((so) => `<tr><td>${esc(so.heure || '')}</td><td><b>${esc(so.type)}</b> ${so.duree} min</td><td>${esc(so.client)}${so.commande ? `<br><span class="muted">${esc(so.commande)}</span>` : ''}${so.note ? `<br><span class="muted">${esc(so.note)}</span>` : ''}</td>
+        <td><form method="post" action="/equipe/soins/assigner" style="display:flex;gap:6px"><input type="hidden" name="id" value="${so.id}"><input type="hidden" name="du" value="${du}">
+          <select name="therapeute" onchange="this.form.submit()"><option value="">À assigner</option>${th.map((t) => `<option value="${t.id}" ${t.id === so.therapeute_id ? 'selected' : ''}>${esc(t.nom)}</option>`).join('')}</select></form></td>
+        <td><form method="post" action="/equipe/soins/annuler" onsubmit="return confirm('Annuler ce soin ?')"><input type="hidden" name="id" value="${so.id}"><input type="hidden" name="du" value="${du}"><button class="btn btn--line btn--sm">Annuler</button></form></td></tr>`).join('');
+      blocs.push(`<div class="card"><h3>${esc(L.longDate(d))}</h3>
+        <p class="muted">${soins.length} soin${soins.length > 1 ? 's' : ''}${cap ? ` sur ${cap} possibles` : ''} · ${dispo.length ? dispo.map((t) => `${esc(t.nom)} ${t.assignes}/${t.max_par_jour}`).join(' · ') : 'aucune thérapeute à l’horaire'}</p>
+        ${soins.length > cap && cap ? '<p class="err">Plus de soins que de places chez les thérapeutes.</p>' : ''}
+        ${rows ? `<table><tr><th>Heure</th><th>Soin</th><th>Client</th><th>Thérapeute</th><th></th></tr>${rows}</table>` : ''}</div>`);
+    }
+    return page('Soins', `<p class="lbl">Soins de bio-optimisation</p><h1>Soins</h1>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
+      <form method="get" action="/equipe/soins" class="card" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div><label style="margin-top:0">À partir du</label><input type="date" name="du" value="${du}"></div>
+        <div><label style="margin-top:0">Période</label><select name="jours">${[[7, '1 semaine'], [14, '2 semaines'], [31, '1 mois'], [62, '2 mois'], [92, '3 mois']].map(([n, t]) => `<option value="${n}" ${n === jours ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <button class="btn btn--line" style="margin:0">Afficher</button></form>
+      ${th.length ? '' : '<p class="err">Aucune thérapeute. Ajoutez-les dans Réglages → Thérapeutes, avec leurs jours et leur maximum de soins par jour.</p>'}
+      ${blocs.join('') || '<p class="card">Aucun soin sur cette période.</p>'}
+      <h2 style="margin-top:36px">Ajouter un soin</h2>
+      <form method="post" action="/equipe/soins/ajouter" class="card"><input type="hidden" name="du" value="${du}"><div class="row2">
+        <div><label>Date</label><input type="date" name="date" value="${du}" required></div>
+        <div><label>Heure (facultatif)</label><input name="heure" placeholder="13h00"></div>
+        <div><label>Soin</label><select name="type">${S.TYPES.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div>
+        <div><label>Durée</label><select name="duree">${S.DUREES.map((d) => `<option value="${d}">${d} min</option>`).join('')}</select></div>
+        <div><label>Client</label><input name="client" required></div>
+        <div><label>Thérapeute</label><select name="therapeute"><option value="">À assigner</option>${th.map((t) => `<option value="${t.id}">${esc(t.nom)}</option>`).join('')}</select></div>
+        <div><label>Numéro de commande</label><input name="commande"></div>
+        <div><label>Note</label><input name="note"></div></div>
+        <button class="btn">Ajouter</button></form>`, { equipe: true });
   }
 
   // Repas servis ce jour-là, regroupés
@@ -284,6 +372,11 @@ function createApp(db) {
         <table><tr><th>Nom</th><th>Actif</th></tr>
         ${esp.map((e) => `<tr><td><input name="esp_nom${e.id}" value="${esc(e.nom)}"></td><td><input type="checkbox" name="esp_actif${e.id}" value="1" ${e.actif ? 'checked' : ''}></td></tr>`).join('')}
         <tr><td><input name="esp_nouveau" placeholder="Ajouter un espace"></td><td></td></tr></table>
+        <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Cochez les jours où chacune travaille et son maximum de soins par jour.</p>
+        <table><tr><th>Nom</th>${L.JOURS.map((j) => `<th>${j.slice(0, 3)}</th>`).join('')}<th>Max / jour</th><th>Active</th></tr>
+        ${S.therapeutes(db, true).map((t) => `<tr><td><input name="th_nom${t.id}" value="${esc(t.nom)}"></td>${L.JOURS.map((_, i) => `<td><input type="checkbox" name="th_j${t.id}_${i}" value="1" ${t.jours.includes(i) ? 'checked' : ''}></td>`).join('')}
+          <td><input type="number" min="1" max="12" name="th_max${t.id}" value="${t.max_par_jour}" style="width:70px"></td><td><input type="checkbox" name="th_actif${t.id}" value="1" ${t.actif ? 'checked' : ''}></td></tr>`).join('')}
+        <tr><td><input name="th_nouveau" placeholder="Ajouter une thérapeute"></td>${L.JOURS.map((_, i) => `<td><input type="checkbox" name="th_jn_${i}" value="1"></td>`).join('')}<td><input type="number" min="1" max="12" name="th_maxn" value="4" style="width:70px"></td><td></td></tr></table>
         <h2 style="margin-top:24px">Menu</h2><p class="muted">Un choix par ligne.</p>
         <div class="row2">${R.MOMENTS.map((m) => `<div><label>${m.nom}</label><textarea name="menu_${m.k}" rows="6">${esc((s.menu[m.k] || []).join('\n'))}</textarea></div>`).join('')}</div>
         <h2 style="margin-top:24px">Parcours</h2>
@@ -309,6 +402,14 @@ function createApp(db) {
       const nom = (f['esp_nom' + e.id] || '').trim();
       db.prepare('UPDATE espaces SET nom = ?, actif = ? WHERE id = ?').run(nom || e.nom, f['esp_actif' + e.id] ? 1 : 0, e.id);
     }
+    for (const t of S.therapeutes(db, true)) {
+      if (f['th_nom' + t.id] === undefined) continue;
+      db.prepare('UPDATE therapeutes SET nom = ?, jours = ?, max_par_jour = ?, actif = ? WHERE id = ?').run(
+        (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify([0, 1, 2, 3, 4, 5, 6].filter((i) => f[`th_j${t.id}_${i}`])),
+        int(f['th_max' + t.id], t.max_par_jour), f['th_actif' + t.id] ? 1 : 0, t.id);
+    }
+    if ((f.th_nouveau || '').trim()) db.prepare('INSERT INTO therapeutes (nom, jours, max_par_jour) VALUES (?, ?, ?)').run(
+      f.th_nouveau.trim(), JSON.stringify([0, 1, 2, 3, 4, 5, 6].filter((i) => f['th_jn_' + i])), int(f.th_maxn, 4));
     if ((f.esp_nouveau || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f.esp_nouveau.trim());
     for (let i = 0; f['p_h' + i]; i++) {
       db.prepare('UPDATE produits SET nom = ?, compte_place = ?, nuit = ? WHERE handle = ?')
@@ -361,11 +462,23 @@ function createApp(db) {
         const x = lignesReservables(cmd).find((y) => String(y.i) === f.l);
         if (!x || x.reste < 1) return redirect(res, '/reserver/commande?t=' + f.t);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.'));
+        const choix = momentsInclus(x).filter((m) => m !== 'dejeuner');
+        if (choix.length && !f.repas_ok) {
+          const v = L.verifier(db, f.date, x.p.handle, { espaceNom: x.espace, nuit: x.nuit });
+          if (!v.ok) return send(res, 409, pageDate(f.t, x, v.raison));
+          return send(res, 200, pageRepasClient(f.t, x, f.date));
+        }
+        const menu = R.menu(db);
+        if (choix.some((m) => !(menu[m] || []).includes(f[`repas_${m}_0`]))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.'));
         const r = L.reserver(db, {
-          date: f.date, produit: x.p.handle, etat: x.etat, espaceNom: x.espace, nom: cmd.nom, courriel: cmd.email,
+          date: f.date, produit: x.p.handle, etat: x.etat, espaceNom: x.espace, nuit: x.nuit, nom: cmd.nom, courriel: cmd.email,
           telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, source: 'client',
         });
         if (!r.ok) return send(res, 409, pageDate(f.t, x, r.raison));
+        const items = choix.map((m) => ({ moment: m, choix: f[`repas_${m}_0`] }));
+        if (momentsInclus(x).includes('dejeuner')) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
+        R.remplacer(db, r.id, items);
+        for (const so of x.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id });
         return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>. Nous avons hâte de vous recevoir.`));
       }
 
@@ -413,11 +526,13 @@ function createApp(db) {
             return send(res, 409, pageModifier(r || { id, nom: f.nom, date: f.date }, v.raison));
           }
           R.remplacer(db, id, R.depuisFormulaire(f));
+          S.suivreReservation(db, id);
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation modifiée.')}`);
         }
         if (p === '/equipe/annuler' && req.method === 'POST') {
           const f = await body(req);
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
+          S.suivreReservation(db, Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
         }
         if (p === '/equipe/shopify') {
@@ -426,6 +541,25 @@ function createApp(db) {
             const d = await shopify.gql('{ shop { name } orders(first: 1, sortKey: CREATED_AT, reverse: true) { nodes { name } } }');
             return send(res, 200, page('Shopify', `<p class="ok">Shopify est branché : ${esc(d.shop.name)}. Dernière commande : ${esc((d.orders.nodes[0] || {}).name || 'aucune')}.</p>`, { equipe: true }));
           } catch (e) { return send(res, 200, page('Shopify', `<p class="err">Erreur Shopify : ${esc(e.message)}</p>`, { equipe: true })); }
+        }
+        if (p === '/equipe/soins') {
+          const du = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('du') || '') ? url.searchParams.get('du') : L.today();
+          const jours = Math.min(92, Math.max(1, Number(url.searchParams.get('jours')) || 14));
+          return send(res, 200, pageSoins(du, jours, url.searchParams.get('ok')));
+        }
+        if (p === '/equipe/soins/ajouter' && req.method === 'POST') {
+          const f = await body(req);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(f.date || '') && (f.client || '').trim() && S.TYPES.includes(f.type))
+            S.ajouter(db, { date: f.date, heure: (f.heure || '').slice(0, 10), type: f.type, duree: f.duree, client: f.client.trim(), therapeute_id: Number(f.therapeute) || null, commande: (f.commande || '').toUpperCase(), note: f.note });
+          return redirect(res, `/equipe/soins?du=${encodeURIComponent(f.date || f.du || '')}&ok=${encodeURIComponent('Soin ajouté.')}`);
+        }
+        if (p === '/equipe/soins/assigner' && req.method === 'POST') {
+          const f = await body(req); S.assigner(db, Number(f.id), Number(f.therapeute) || null);
+          return redirect(res, `/equipe/soins?du=${encodeURIComponent(f.du || '')}&ok=${encodeURIComponent('Thérapeute assignée.')}`);
+        }
+        if (p === '/equipe/soins/annuler' && req.method === 'POST') {
+          const f = await body(req); S.annuler(db, Number(f.id));
+          return redirect(res, `/equipe/soins?du=${encodeURIComponent(f.du || '')}&ok=${encodeURIComponent('Soin annulé.')}`);
         }
         if (p === '/equipe/cuisine') {
           const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
