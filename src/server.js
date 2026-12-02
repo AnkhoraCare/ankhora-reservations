@@ -421,7 +421,7 @@ function createApp(db) {
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
         }
         if (p === '/equipe/shopify') {
-          if (!shopify.configured()) return send(res, 200, page('Shopify', '<p class="err">Shopify n’est pas encore branché (identifiants manquants dans Render).</p>', { equipe: true }));
+          if (!shopify.configured()) return send(res, 200, page('Shopify', `<p class="err">Shopify n’est pas encore branché. Variables vides dans Render : ${['SHOPIFY_SHOP', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET'].filter((k) => !(process.env[k] || '').trim()).join(', ')}.</p>`, { equipe: true }));
           try {
             const d = await shopify.gql('{ shop { name } orders(first: 1, sortKey: CREATED_AT, reverse: true) { nodes { name } } }');
             return send(res, 200, page('Shopify', `<p class="ok">Shopify est branché : ${esc(d.shop.name)}. Dernière commande : ${esc((d.orders.nodes[0] || {}).name || 'aucune')}.</p>`, { equipe: true }));

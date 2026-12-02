@@ -8,6 +8,7 @@ const API_VERSION = '2025-10';
 // 2. Ancien jeton fixe : SHOPIFY_ADMIN_TOKEN
 function configured() {
   const e = process.env;
+  for (const k of ['SHOPIFY_SHOP', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET', 'SHOPIFY_ADMIN_TOKEN']) if (e[k]) e[k] = e[k].trim();
   return Boolean(e.SHOPIFY_SHOP && (e.SHOPIFY_ADMIN_TOKEN || (e.SHOPIFY_CLIENT_ID && e.SHOPIFY_CLIENT_SECRET)));
 }
 
