@@ -420,6 +420,13 @@ function createApp(db) {
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
         }
+        if (p === '/equipe/shopify') {
+          if (!shopify.configured()) return send(res, 200, page('Shopify', '<p class="err">Shopify n’est pas encore branché (identifiants manquants dans Render).</p>', { equipe: true }));
+          try {
+            const d = await shopify.gql('{ shop { name } orders(first: 1, sortKey: CREATED_AT, reverse: true) { nodes { name } } }');
+            return send(res, 200, page('Shopify', `<p class="ok">Shopify est branché : ${esc(d.shop.name)}. Dernière commande : ${esc((d.orders.nodes[0] || {}).name || 'aucune')}.</p>`, { equipe: true }));
+          } catch (e) { return send(res, 200, page('Shopify', `<p class="err">Erreur Shopify : ${esc(e.message)}</p>`, { equipe: true })); }
+        }
         if (p === '/equipe/cuisine') {
           const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
           const du = ok(url.searchParams.get('du')) ? url.searchParams.get('du') : L.today();

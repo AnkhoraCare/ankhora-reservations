@@ -20,7 +20,8 @@ Variables à entrer dans Render :
 | Variable | Valeur |
 |---|---|
 | `STAFF_PASSWORD` | mot de passe de l'espace équipe |
-| `SHOPIFY_ADMIN_TOKEN` | jeton de l'application Shopify (lecture des commandes) |
+| `SHOPIFY_CLIENT_ID` | identifiant de l'app « Ankhora Réservations » (Dev Dashboard Shopify) |
+| `SHOPIFY_CLIENT_SECRET` | secret de cette app (lecture des commandes, `read_orders`) |
 
 ## Développement
 

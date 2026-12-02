@@ -11,7 +11,7 @@ const DEFAULT_SETTINGS = {
   heure_depart_immersion: '11h',
   // Menu proposé (modifiable dans les réglages)
   menu: {
-    diner: ['Poké saumon', 'Poké crevettes', 'Poké tofu', 'Poké poulet', 'Général Tao', 'Soupe repas au poulet', 'Soupe repas végé'],
+    diner: ['Poké saumon', 'Poké crevettes', 'Poké tofu', 'Poké poulet', 'Poké Général Tao', 'Soupe repas au poulet', 'Soupe repas végé'],
     souper: ['Tofu bourguignon', 'Soupe repas au poulet', 'Soupe repas végé'],
     dejeuner: ['Petit-déjeuner'],
   },

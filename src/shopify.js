@@ -3,14 +3,34 @@
 
 const API_VERSION = '2025-10';
 
+// Deux façons de se connecter :
+// 1. App du Dev Dashboard (recommandé) : SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET (jeton renouvelé toutes les 24 h)
+// 2. Ancien jeton fixe : SHOPIFY_ADMIN_TOKEN
 function configured() {
-  return Boolean(process.env.SHOPIFY_SHOP && process.env.SHOPIFY_ADMIN_TOKEN);
+  const e = process.env;
+  return Boolean(e.SHOPIFY_SHOP && (e.SHOPIFY_ADMIN_TOKEN || (e.SHOPIFY_CLIENT_ID && e.SHOPIFY_CLIENT_SECRET)));
+}
+
+let cache = { token: null, exp: 0 };
+async function token() {
+  const e = process.env;
+  if (e.SHOPIFY_ADMIN_TOKEN) return e.SHOPIFY_ADMIN_TOKEN;
+  if (cache.token && cache.exp > Date.now() + 60e3) return cache.token;
+  const res = await fetch(`https://${e.SHOPIFY_SHOP}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: e.SHOPIFY_CLIENT_ID, client_secret: e.SHOPIFY_CLIENT_SECRET }),
+  });
+  if (!res.ok) throw new Error(`Jeton Shopify refusé (${res.status}) : ${(await res.text()).slice(0, 200)}`);
+  const j = await res.json();
+  cache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return cache.token;
 }
 
 async function gql(query, variables) {
   const res = await fetch(`https://${process.env.SHOPIFY_SHOP}/admin/api/${API_VERSION}/graphql.json`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': process.env.SHOPIFY_ADMIN_TOKEN },
+    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await token() },
     body: JSON.stringify({ query, variables }),
   });
   if (!res.ok) throw new Error(`Shopify ${res.status}`);
@@ -48,4 +68,4 @@ async function trouverCommande(numero, courriel) {
   };
 }
 
-module.exports = { configured, trouverCommande, normaliserNumero };
+module.exports = { gql, configured, trouverCommande, normaliserNumero };

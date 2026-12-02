@@ -22,5 +22,7 @@ services:
         sync: false
       - key: SHOPIFY_SHOP
         value: y15khd-mq.myshopify.com
-      - key: SHOPIFY_ADMIN_TOKEN
+      - key: SHOPIFY_CLIENT_ID
+        sync: false
+      - key: SHOPIFY_CLIENT_SECRET
         sync: false
