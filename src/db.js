@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const DEFAULT_SETTINGS = {
   places_par_jour: 12,
-  jours_ouverts: [3, 4, 5, 6, 0], // 0 = dimanche … 6 = samedi
+  jours_ouverts: [0, 1, 2, 3, 5, 6], // 0 = dimanche … 6 = samedi (fermé le jeudi)
   horizon_jours: 120,
   heure_depart_immersion: '11h',
   // Encadrement selon le nombre de personnes (cahier des charges)
@@ -27,6 +27,7 @@ const DEFAULT_PRODUITS = [
   { handle: 'ankhora-momentum', nom: 'Momentum (visite)', compte_place: 1, nuit: 0 },
   { handle: 'ankhora-living', nom: 'Living (visite)', compte_place: 1, nuit: 0 },
   { handle: 'soin-seul', nom: 'Soin seul', compte_place: 0, nuit: 0 },
+  { handle: 'nuit-seule', nom: 'Nuit seulement', compte_place: 0, nuit: 1 },
 ];
 
 const DEFAULT_ESPACES = ['La Connectée', 'L’Expansive', 'La Vibrante'];
@@ -55,7 +56,10 @@ function open(file) {
       hors_capacite INTEGER NOT NULL DEFAULT 0,
       note TEXT,
       statut TEXT NOT NULL DEFAULT 'confirmee', -- confirmee | annulee
+      cle_import TEXT UNIQUE,          -- évite les doublons lors d'un import
       cree_le TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS jours (
+      date TEXT PRIMARY KEY, bloque INTEGER NOT NULL DEFAULT 0, note TEXT);
     CREATE INDEX IF NOT EXISTS idx_res_date ON reservations(date, statut);
     CREATE INDEX IF NOT EXISTS idx_res_ligne ON reservations(ligne_id, statut);
   `);

@@ -43,6 +43,24 @@ let ferme = L.addDays(L.today(), 1);
 while (s.jours_ouverts.includes(L.weekday(ferme))) ferme = L.addDays(ferme, 1);
 assert.strictEqual(L.reserver(db, { date: ferme, produit: 'ankhora-signature', nom: 'F', source: 'client' }).ok, false);
 
+// Journée bloquée
+let d3 = L.addDays(d2, 1);
+while (!s.jours_ouverts.includes(L.weekday(d3))) d3 = L.addDays(d3, 1);
+L.setJour(db, d3, true, 'Formation');
+assert.strictEqual(L.reserver(db, { date: d3, produit: 'ankhora-signature', nom: 'B', source: 'client' }).ok, false);
+assert.ok(L.reserver(db, { date: d3, produit: 'ankhora-signature', nom: 'B', source: 'equipe', horsCapacite: true }).ok);
+assert.strictEqual(L.calendrier(db, 'ankhora-signature').find((c) => c.date === d3).ok, false);
+assert.ok(!s.jours_ouverts.includes(4), 'fermé le jeudi');
+
+// Import sans doublons
+const imp = { produits: [{ handle: 'ancien-ae', nom: 'A&E (ALTA)', compte_place: 1, nuit: 0 }],
+  reservations: [{ cle: 'x1', date: '2026-12-22', produit: 'ancien-ae', nom: 'Ancienne' }, { cle: 'x2', date: '2026-12-22', produit: 'nuit-seule', nom: 'Nuit', espace: 'La Vibrante' }],
+  jours: [{ date: '2026-12-03', note: 'fermer', bloque: 1 }, { date: '2026-12-03', note: 'marché', bloque: 0 }] };
+assert.deepStrictEqual(L.importer(db, imp), { ajoutees: 2, deja: 0, erreurs: [] });
+assert.deepStrictEqual(L.importer(db, imp).deja, 2);
+assert.strictEqual(L.jour(db, '2026-12-03').bloque, 1);
+assert.strictEqual(L.jour(db, '2026-12-03').note, 'fermer · marché');
+
 // Réglage modifiable
 setSetting(db, 'places_par_jour', 14);
 assert.ok(L.reserver(db, { date: d, produit: 'ankhora-signature', nom: 'Après réglage', source: 'client' }).ok);
@@ -96,6 +114,12 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok(html.includes('Anne Test') && html.includes('L’Expansive'));
   r = await post('/equipe/reserver', { date: m[1], produit: 'ankhora-signature', nom: 'Walk-in', personnes: '2' }, { cookie });
   assert.strictEqual(r.status, 303);
+  r = await post('/equipe/jour', { date: m[1], bloque: '1', note: 'Formation massage' }, { cookie });
+  assert.strictEqual(r.status, 303);
+  html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Journée bloquée') && html.includes('Formation massage'));
+  r = await post('/equipe/importer', { donnees: JSON.stringify({ reservations: [{ cle: 'z', date: m[1], produit: 'soin-seul', nom: 'Importée' }] }) }, { cookie });
+  assert.strictEqual((await r.json()).ajoutees, 1);
   r = await post('/equipe/reglages', { places: '10', horizon: '90', depart: '11h', jour3: '1', esp_nouveau: 'La Lumineuse', p_h0: 'ankhora-decouverte', p_nom0: 'Découverte', p_place0: '1' }, { cookie });
   assert.strictEqual(r.status, 200);
   assert.strictEqual(settings(db2).places_par_jour, 10);

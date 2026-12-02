@@ -25,6 +25,15 @@ function longDate(iso) {
   return `${JOURS[d.getUTCDay()]} ${d.getUTCDate()} ${MOIS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
+function jour(db, date) {
+  return db.prepare('SELECT * FROM jours WHERE date = ?').get(date) || { date, bloque: 0, note: '' };
+}
+
+function setJour(db, date, bloque, note) {
+  db.prepare('INSERT INTO jours (date, bloque, note) VALUES (?, ?, ?) ON CONFLICT(date) DO UPDATE SET bloque = excluded.bloque, note = excluded.note')
+    .run(date, bloque ? 1 : 0, note || null);
+}
+
 function produit(db, handle) {
   return db.prepare('SELECT * FROM produits WHERE handle = ?').get(handle);
 }
@@ -68,7 +77,7 @@ function verifier(db, date, handle, opts = {}) {
   const personnes = opts.personnes || 1;
   if (!opts.horsCapacite) {
     if (date < today()) return { ok: false, raison: 'Cette date est passée.' };
-    if (!s.jours_ouverts.includes(weekday(date))) return { ok: false, raison: 'Ankhora est fermé ce jour-là.' };
+    if (!s.jours_ouverts.includes(weekday(date)) || jour(db, date).bloque) return { ok: false, raison: 'Ankhora est fermé ce jour-là.' };
     if (p.compte_place && occupation(db, date) + personnes > s.places_par_jour)
       return { ok: false, raison: 'Cette journée est complète.' };
   }
@@ -97,7 +106,7 @@ function calendrier(db, handle, espaceNom) {
   const start = today();
   for (let i = 0; i <= s.horizon_jours; i++) {
     const date = addDays(start, i);
-    const ouvert = s.jours_ouverts.includes(weekday(date));
+    const ouvert = s.jours_ouverts.includes(weekday(date)) && !jour(db, date).bloque;
     const v = ouvert ? verifier(db, date, handle, { espaceNom }) : { ok: false };
     out.push({ date, ouvert, ok: v.ok, restant: Math.max(0, s.places_par_jour - occupation(db, date)) });
   }
@@ -112,10 +121,10 @@ function reserver(db, r) {
     if (deja >= (r.quantite || 1)) return { ok: false, raison: 'Ce parcours est déjà réservé.' };
   }
   const info = db.prepare(`INSERT INTO reservations
-    (date, produit, etat, espace_id, nom, courriel, telephone, commande, ligne_id, personnes, source, hors_capacite, note)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    (date, produit, etat, espace_id, nom, courriel, telephone, commande, ligne_id, personnes, source, hors_capacite, note, cle_import)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     r.date, r.produit, r.etat || null, v.espace_id, r.nom, r.courriel || null, r.telephone || null,
-    r.commande || null, r.ligne_id || null, r.personnes || 1, r.source, r.horsCapacite ? 1 : 0, r.note || null);
+    r.commande || null, r.ligne_id || null, r.personnes || 1, r.source, r.horsCapacite ? 1 : 0, r.note || null, r.cle_import || null);
   return { ok: true, id: Number(info.lastInsertRowid) };
 }
 
@@ -129,7 +138,30 @@ function journee(db, date) {
     SELECT r.nom, e.nom espace_nom FROM reservations r JOIN espaces e ON e.id = r.espace_id
     WHERE r.date = ? AND r.statut = 'confirmee'`).all(addDays(date, -1));
   const n = occupation(db, date);
-  return { date, rows, departs, n, places: settings(db).places_par_jour, encadrement: encadrement(db, n) };
+  return { date, rows, departs, n, places: settings(db).places_par_jour, encadrement: encadrement(db, n), jour: jour(db, date) };
 }
 
-module.exports = { today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };
+// Import de l'ancien tableau : { produits:[], reservations:[], jours:[] }. Sans doublons (clé cle).
+function importer(db, data) {
+  const out = { ajoutees: 0, deja: 0, erreurs: [] };
+  for (const p of data.produits || [])
+    db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, ?, ?)').run(p.handle, p.nom, p.compte_place ? 1 : 0, p.nuit ? 1 : 0);
+  const notes = {};
+  for (const j of data.jours || []) {
+    const n = notes[j.date] || { bloque: 0, note: [] };
+    n.bloque = n.bloque || j.bloque; if (j.note) n.note.push(j.note); notes[j.date] = n;
+  }
+  for (const [d, n] of Object.entries(notes)) {
+    const cur = jour(db, d);
+    const texte = [...String(cur.note || '').split(' · '), ...n.note].filter(Boolean);
+    setJour(db, d, cur.bloque || n.bloque, [...new Set(texte)].join(' · '));
+  }
+  for (const r of data.reservations || []) {
+    if (r.cle && db.prepare('SELECT 1 FROM reservations WHERE cle_import = ?').get(r.cle)) { out.deja++; continue; }
+    const v = reserver(db, { ...r, espaceNom: r.espace || null, cle_import: r.cle, source: 'equipe', horsCapacite: true, personnes: r.personnes || 1 });
+    if (v.ok) out.ajoutees++; else out.erreurs.push(`${r.date} ${r.nom} : ${v.raison}`);
+  }
+  return out;
+}
+
+module.exports = { jour, setJour, importer, today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };

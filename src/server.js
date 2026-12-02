@@ -137,8 +137,9 @@ function createApp(db) {
     const s = settings(db);
     const strip = Array.from({ length: 21 }, (_, i) => L.addDays(L.today(), i)).map((d) => {
       const n = L.occupation(db, d);
-      const ouvert = s.jours_ouverts.includes(L.weekday(d));
-      return `<a href="/equipe?date=${d}" class="${d === date ? 'cur' : ''} ${n > s.places_par_jour ? 'warn' : ''}">${L.JOURS[L.weekday(d)].slice(0, 3)} ${Number(d.slice(8))}<br>${ouvert ? `${n}/${s.places_par_jour}` : 'fermé'}</a>`;
+      const bloque = L.jour(db, d).bloque;
+      const ouvert = s.jours_ouverts.includes(L.weekday(d)) && !bloque;
+      return `<a href="/equipe?date=${d}" class="${d === date ? 'cur' : ''} ${n > s.places_par_jour ? 'warn' : ''}">${L.JOURS[L.weekday(d)].slice(0, 3)} ${Number(d.slice(8))}<br>${ouvert ? `${n}/${s.places_par_jour}` : bloque ? 'bloqué' : 'fermé'}${n && !ouvert ? ` · ${n}` : ''}</a>`;
     }).join('');
     const enc = j.encadrement;
     const rows = j.rows.map((r) => `<tr>
@@ -153,6 +154,13 @@ function createApp(db) {
       <p class="lbl">Tableau de gestion</p><h1>${esc(L.longDate(date))}</h1>
       ${msg ? `<p class="ok">${esc(msg)}</p>` : ''}${err ? `<p class="err">${esc(err)}</p>` : ''}
       <div class="strip">${strip}</div>
+      <form method="post" action="/equipe/jour" class="card" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <input type="hidden" name="date" value="${date}">
+        <div style="flex:1;min-width:220px"><label style="margin-top:0">Note du jour</label><input name="note" value="${esc(j.jour.note || '')}" placeholder="Ex. : formation, marché de Noël 15h"></div>
+        <label style="margin:0 0 12px;font-weight:400"><input type="checkbox" name="bloque" value="1" ${j.jour.bloque ? 'checked' : ''}>Bloquer cette journée (aucune réservation en ligne)</label>
+        <button class="btn btn--line" style="margin:0">Enregistrer</button>
+      </form>
+      ${j.jour.bloque ? '<p class="err">Journée bloquée : les clients ne peuvent pas la choisir en ligne.</p>' : ''}
       <div class="stats">
         <div class="stat"><span class="lbl">Personnes</span><b>${j.n} / ${j.places}</b></div>
         <div class="stat"><span class="lbl">Encadrement</span><b>${enc.accueil} + ${enc.plancher}</b><span class="muted">accueil + plancher</span></div>
@@ -314,6 +322,19 @@ function createApp(db) {
           const f = await body(req);
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
+        }
+        if (p === '/equipe/jour' && req.method === 'POST') {
+          const f = await body(req);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return redirect(res, '/equipe');
+          L.setJour(db, f.date, Boolean(f.bloque), (f.note || '').slice(0, 500));
+          return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Journée mise à jour.')}`);
+        }
+        if (p === '/equipe/importer' && req.method === 'POST') {
+          let data;
+          try { data = JSON.parse((await body(req)).donnees || ''); } catch { return send(res, 400, page('Import', '<p class="err">Le contenu n’est pas valide.</p>', { equipe: true })); }
+          const r = L.importer(db, data);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          return res.end(JSON.stringify(r));
         }
         if (p === '/equipe/reglages' && req.method === 'GET') return send(res, 200, pageReglages());
         if (p === '/equipe/reglages' && req.method === 'POST') { saveReglages(await body(req)); return send(res, 200, pageReglages('Réglages enregistrés.')); }
