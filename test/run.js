@@ -156,6 +156,12 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const sig = crypto2.createHmac('sha256', st(db2).cle_lien).update('AK1003').digest('hex');
   r = await fetch(`${base}/r?c=AK1003&s=${sig}`, { redirect: 'manual' });
   assert.strictEqual(r.status, 303, 'lien signé accepté');
+  const stat = 'https://ankhora.care/94617370794/orders/abc123def/authenticate?key=zz99';
+  shopify.trouverCommande = async (n, c, sans) => (sans && n === 'AK1003' ? { name: 'AK1003', email: 'x@y.z', nom: 'Lien Direct', telephone: '', statusPageUrl: stat, lignes: [{ id: 'gid://D', handle: 'ankhora-decouverte', titre: 'Parcours Découverte', variante: 'Clarté mentale', quantite: 1 }] } : null);
+  r = await fetch(`${base}/r?c=AK1003&u=${encodeURIComponent(stat.replace('zz99', 'bad1'))}`, { redirect: 'manual' });
+  assert.ok((await r.text()).includes('retrouver'), 'mauvaise clé de commande refusée');
+  r = await fetch(`${base}/r?c=AK1003&u=${encodeURIComponent(stat)}`, { redirect: 'manual' });
+  assert.strictEqual(r.status, 303, 'lien avec la page de commande accepté');
   html = await (await fetch(base + r.headers.get('location'))).text();
   assert.ok(html.includes('Bonjour Lien') && html.includes('Choisir ma date'));
 

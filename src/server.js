@@ -366,8 +366,6 @@ function createApp(db) {
     const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
     return page('Réglages', `
       <p class="lbl">Réglages</p><h1>Réglages</h1>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
-      <details class="card"><summary>Clé du lien « Réserver ma journée maintenant » (courriel de confirmation Shopify)</summary>
-        <p class="muted">À ne pas partager. Elle sert à signer le lien du courriel de confirmation.</p><code data-cle-lien>${esc(cleLien())}</code></details>
       <form method="post" action="/equipe/reglages" class="card">
         <h2>Journée</h2>
         <div class="row2">
@@ -444,10 +442,17 @@ function createApp(db) {
       if (p === '/r') {
         const c = shopify.normaliserNumero(url.searchParams.get('c'));
         const sig = String(url.searchParams.get('s') || '').toLowerCase();
-        const ok = c && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signatureLien(c)));
-        if (!ok || !shopify.configured()) return send(res, 200, formCommande(ok ? null : 'Ce lien n’est plus valide. Entrez votre numéro de commande et votre courriel.', { commande: c || '' }));
+        // Partie secrète de la page d'état de commande Shopify (…/orders/<jeton>?key=…), propre à chaque commande
+        const secret = (u) => { const m = String(u || '').match(/\/orders\/([A-Za-z0-9]+)(?:\/[^?#]*)?\?(?:.*&)?key=([A-Za-z0-9]+)/); return m ? m[1] + ':' + m[2] : ''; };
+        const u = secret(url.searchParams.get('u'));
+        const sigOk = c && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signatureLien(c)));
+        if (!c || (!sigOk && !u) || !shopify.configured()) return send(res, 200, formCommande('Ce lien n’est plus valide. Entrez votre numéro de commande et votre courriel.', { commande: c || '' }));
         let cmd = null;
         try { cmd = await shopify.trouverCommande(c, null, true); } catch (e) { console.error(e); }
+        if (cmd && !sigOk) {
+          const a = Buffer.from(u); const b = Buffer.from(secret(cmd.statusPageUrl));
+          if (!b.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) cmd = null;
+        }
         if (!cmd) return send(res, 200, formCommande('Nous n’arrivons pas à retrouver cette commande pour l’instant. Entrez votre numéro de commande et votre courriel.', { commande: c }));
         return redirect(res, '/reserver/commande?t=' + newToken(cmd));
       }

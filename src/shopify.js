@@ -50,7 +50,7 @@ async function trouverCommande(numero, courriel, sansCourriel) {
   const n = normaliserNumero(numero);
   if (!n) return null;
   const data = await gql(`query($q:String!){ orders(first:1, query:$q){ nodes{
-      name email phone cancelledAt
+      name email phone cancelledAt statusPageUrl
       customer{ firstName lastName phone }
       billingAddress{ firstName lastName phone }
       lineItems(first:50){ nodes{ id title variantTitle quantity product{ handle } } } } } }`, { q: `name:${n}` });
@@ -60,6 +60,7 @@ async function trouverCommande(numero, courriel, sansCourriel) {
   const c = o.customer || o.billingAddress || {};
   return {
     name: o.name,
+    statusPageUrl: o.statusPageUrl || '',
     email: o.email,
     nom: [c.firstName, c.lastName].filter(Boolean).join(' ') || o.email,
     telephone: o.phone || c.phone || (o.billingAddress && o.billingAddress.phone) || '',
