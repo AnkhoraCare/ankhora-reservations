@@ -49,4 +49,16 @@ async function nouvelleReservation(db, id) {
   } catch (e) { console.error('Avis Klaviyo :', e.message); }
 }
 
-module.exports = { details, nouvelleReservation, configure };
+/** Courriel d'essai à l'équipe, avec une réservation fictive */
+async function essai() {
+  if (!configure()) throw new Error('La variable KLAVIYO_API_KEY est vide dans Render.');
+  const d = {
+    reservation_id: 0, commande: 'AK-ESSAI', prenom: 'Réservation', nom: 'test', nom_complet: 'Réservation test',
+    courriel: EQUIPE, telephone: '', date: L.today(), date_texte: L.longDate(L.today()), parcours: 'Ankhora Signature',
+    etat: 'Clarté mentale', espace: 'L’Expansive', personnes: 1, soins: 'Crânio-sensoriel 45 min', repas: 'Dîner : Poké saumon',
+    note: 'Ceci est un essai, rien n’a été réservé.', source: 'essai', lien: `${BASE}/equipe`,
+  };
+  await evenement('Ankhora · Nouvelle réservation', EQUIPE, d);
+}
+
+module.exports = { details, nouvelleReservation, configure, essai, EQUIPE };

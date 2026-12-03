@@ -381,7 +381,8 @@ function createApp(db) {
     const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
     return page('Réglages', `
       <p class="lbl">Réglages</p><h1>Réglages</h1>
-      <p><a class="btn btn--line" href="/equipe/apercu" target="_blank">Voir ce que voit le client (aperçu)</a></p>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
+      <p><a class="btn btn--line" href="/equipe/apercu" target="_blank">Voir ce que voit le client (aperçu)</a></p>
+      <form method="post" action="/equipe/avis-test"><button class="btn btn--line">Envoyer un courriel d’essai à ${esc(A.EQUIPE)}</button></form>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
       <form method="post" action="/equipe/reglages" class="card">
         <h2>Journée</h2>
         <div class="row2">
@@ -596,6 +597,10 @@ function createApp(db) {
             { id: 'demo-n', handle: 'ankhora-nuit', titre: 'Soin nocturne d’intégration', variante: 'L’Expansive', quantite: 1 },
             { id: 'demo-s', handle: 'ankhora-soin', titre: 'Soin de bio-optimisation', variante: 'Crânio-sensoriel / 45 min', quantite: 1 }] };
           return redirect(res, '/reserver/commande?t=' + newToken(demo));
+        }
+        if (p === '/equipe/avis-test' && req.method === 'POST') {
+          try { await A.essai(); return send(res, 200, page('Avis', `<p class="ok">Courriel d’essai envoyé à ${esc(A.EQUIPE)}. Il arrive d’habitude en moins de 2 minutes (vérifiez aussi les indésirables).</p><p><a href="/equipe/reglages">← Réglages</a></p>`, { equipe: true })); }
+          catch (e) { return send(res, 200, page('Avis', `<p class="err">${esc(e.message)}</p><p><a href="/equipe/reglages">← Réglages</a></p>`, { equipe: true })); }
         }
         if (p === '/equipe/shopify') {
           if (!shopify.configured()) return send(res, 200, page('Shopify', `<p class="err">Shopify n’est pas encore branché. Variables vides dans Render : ${['SHOPIFY_SHOP', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET'].filter((k) => !(process.env[k] || '').trim()).join(', ')}.</p>`, { equipe: true }));
