@@ -111,7 +111,7 @@ function createApp(db) {
       <div class="card"><p class="lbl">${esc(x.p.nom)}</p><h3>${esc(x.l.titre)}</h3>
         ${x.l.variante && x.l.variante !== 'Default Title' ? `<p>${esc(x.l.variante)}</p>` : ''}
         ${x.soins.length ? `<p>Soin${x.soins.length > 1 ? 's' : ''} : ${x.soins.map((so) => esc(`${so.type} ${so.duree} min`)).join(', ')}</p>` : ''}
-        ${x.nuit ? `<p>Nuit à Ankhora${x.espace ? ' · ' + esc(x.espace) : ''}</p>` : ''}
+        ${x.nuit ? `<p>Soin nocturne d’intégration${x.espace ? ' · ' + esc(x.espace) : ''}</p>` : ''}
         ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
         ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
       </div>`).join('');
