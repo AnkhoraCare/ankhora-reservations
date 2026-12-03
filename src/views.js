@@ -53,7 +53,82 @@ th{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--st);
 @media (max-width:640px){.row2{grid-template-columns:1fr}.wrap{padding:24px 16px 48px}.day{min-height:48px;padding:4px;font-size:13px}th,td{padding:8px}}
 `;
 
-function page(title, body, { equipe = false } = {}) {
+const CDN = 'https://cdn.shopify.com/s/files/1/0705/4894/7114/files/';
+const LOGO = CDN + 'Logo-Ankhora-blanc.png?v=1778054146&width=440';
+const MARQUE = CDN + 'Logo-Ankhora-blanc_1.png?v=1778054036';
+const PHOTOS = {
+  clarte: 'ak-ankhora-etat-clarte.jpg', energie: 'ak-ankhora-etat-energie.jpg', calme: 'ak-ankhora-etat-calme.jpg',
+  recuperation: 'ak-ankhora-etat-recuperation.jpg', performance: 'ak-ankhora-etat-performance.jpg',
+  pyramide: 'ak-ankhora-pyramide-hd.jpg', terrasse: 'ak-ankhora-terrasse.jpg', bienetre: 'ak-Ankhora-Bien-etre.jpg',
+};
+const ETATS = { 'Clarté mentale': 'clarte', 'Recharge & Vitalité': 'energie', 'Calme & Régulation': 'calme', 'Ancrage & Équilibre': 'recuperation', 'Optimisation & Performance': 'performance' };
+function photo(cle) { return CDN + (PHOTOS[cle] || PHOTOS.pyramide) + '?width=1800'; }
+function photoEtat(etat, defaut) { return photo(ETATS[etat] || defaut || 'pyramide'); }
+
+const CSS_CLIENT = `
+body.cl{background:#F6F1EA}
+.cl .top{position:absolute;left:0;right:0;top:0;z-index:3;background:transparent;padding:22px 28px}
+.cl .top img{display:block;height:26px;width:auto}
+.cl-hero{position:relative;min-height:340px;display:flex;align-items:flex-end;color:#fff;background:#1A1714 center/cover no-repeat}
+.cl-hero:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(26,23,20,.55) 0%,rgba(26,23,20,.25) 45%,rgba(26,23,20,.85) 100%)}
+.cl-hero__in{position:relative;z-index:1;max-width:980px;width:100%;margin:0 auto;padding:110px 20px 44px}
+.cl-hero .lbl{color:#E6D9C6}
+.cl-hero h1{color:#fff;font-size:clamp(36px,6vw,60px);margin:6px 0 10px}
+.cl-hero p.sub{font-family:'Source Serif 4',Georgia,serif;font-style:italic;font-size:19px;color:#ECE4D7;margin:0;max-width:620px}
+.cl-hero .rule{display:block;width:44px;height:1px;background:#C57B4E;margin:14px 0 0}
+.cl-steps{display:flex;gap:0;max-width:980px;margin:-22px auto 0;padding:0 20px;position:relative;z-index:2}
+.cl-steps ol{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:10px;background:#fff;border-radius:999px;box-shadow:0 10px 30px rgba(26,23,20,.12)}
+.cl-steps li{font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:#7A716A;padding:8px 14px;border-radius:999px}
+.cl-steps li.on{background:#1A1714;color:#fff}
+.cl-steps li.ok{color:#C57B4E}
+.cl .wrap{padding-top:34px}
+.cl .card{border:0;border-radius:18px;box-shadow:0 12px 34px rgba(26,23,20,.08);padding:28px}
+.cl .btn{border-radius:999px;padding:16px 28px;transition:transform .15s,background .2s}
+.cl .btn:hover{background:#2C2724;transform:translateY(-1px)}
+.cl .btn--line:hover{background:#fff}
+.cl input,.cl select{border-radius:12px;padding:14px 16px}
+.cl .ok,.cl .err{border-radius:14px}
+.cl .ok{border-left-color:#C57B4E;box-shadow:0 8px 24px rgba(26,23,20,.06)}
+.cl .month{background:#fff;border-radius:18px;padding:22px 20px 20px;box-shadow:0 12px 34px rgba(26,23,20,.07)}
+.cl .month h3{text-transform:capitalize;margin-bottom:16px}
+.cl .grid{gap:8px}
+.cl .day{border-radius:14px;border-color:#E6DCCD;min-height:66px;transition:transform .15s,border-color .15s,box-shadow .15s}
+.cl button.day{background:#fff;position:relative}
+.cl button.day:after{content:"";position:absolute;top:10px;right:10px;width:6px;height:6px;border-radius:50%;background:#C57B4E;opacity:.75}
+.cl button.day:hover{border-color:#1A1714;transform:translateY(-2px);box-shadow:0 8px 18px rgba(26,23,20,.1)}
+.cl .day small.peu{color:#C57B4E;font-weight:600}
+.cl .day.full{background:#EFE8DE;border-color:transparent;color:#A9A097}
+.cl .day.off{color:#C9BFB3}
+.cl-item{display:grid;grid-template-columns:150px 1fr;gap:22px;align-items:center}
+.cl-item__img{width:150px;height:150px;border-radius:14px;background:#1A1714 center/cover no-repeat}
+.cl-tags{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px;padding:0;list-style:none}
+.cl-tags li{font-size:14px;padding:6px 12px;border-radius:999px;background:#F6F1EA;color:#1A1714}
+.cl-tags li.e{background:#F3E6DC;color:#8A4F2C}
+.cl-foot{background:#1A1714;color:#C9BBA8;text-align:center;padding:44px 20px 40px;margin-top:40px;font-size:14px}
+.cl-foot img{height:34px;width:auto;margin:0 auto 14px;display:block;opacity:.9}
+.cl-foot p{margin:4px 0}
+.cl-foot .tag{font-family:'Source Serif 4',Georgia,serif;font-style:italic;font-size:17px;color:#ECE4D7}
+.cl-foot a{color:#ECE4D7}
+@media (max-width:640px){.cl-hero{min-height:280px}.cl-hero__in{padding:96px 16px 36px}.cl-item{grid-template-columns:1fr}.cl-item__img{width:100%;height:170px}.cl .day{min-height:52px;border-radius:10px}.cl button.day:after{top:6px;right:6px}.cl .month{padding:16px 10px}.cl-steps li{padding:6px 10px;font-size:11px}}
+`;
+
+const ETAPES = ['Votre parcours', 'Votre date', 'Votre repas', 'Confirmé'];
+
+function page(title, body, { equipe = false, hero = null, etape = 0 } = {}) {
+  if (!equipe && hero) {
+    const steps = etape ? `<div class="cl-steps"><ol>${ETAPES.map((t, i) => `<li class="${i + 1 === etape ? 'on' : i + 1 < etape ? 'ok' : ''}">${i + 1 < etape ? '✓ ' : ''}${t}</li>`).join('')}</ol></div>` : '';
+    return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · Ankhora</title><meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;1,8..60,400&display=swap">
+<style>${CSS}${CSS_CLIENT}</style></head><body class="cl">
+<header class="top"><a href="https://ankhora.care"><img src="${LOGO}" alt="Ankhora"></a><nav><a href="https://ankhora.care">Retour au site</a></nav></header>
+<section class="cl-hero" style="background-image:url('${hero.img || photo('pyramide')}')"><div class="cl-hero__in">
+  ${hero.eyebrow ? `<p class="lbl">${hero.eyebrow}</p>` : ''}<h1>${hero.title}</h1>${hero.sub ? `<p class="sub">${hero.sub}</p>` : ''}<span class="rule"></span></div></section>
+${steps}<main class="wrap">${body}</main>
+<footer class="cl-foot"><img src="${MARQUE}" alt=""><p class="tag">Ankhora rassemble ce que la vie disperse.</p>
+<p>150, chemin Foster, Lac-Brome · <a href="tel:+14503240369">450 324-0369</a> · <a href="mailto:hello@ankhora.care">hello@ankhora.care</a></p></footer>
+</body></html>`;
+  }
   const nav = equipe
     ? `<nav><a href="/equipe">Journée</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
     : `<nav><a href="https://ankhora.care">ankhora.care</a></nav>`;
@@ -63,4 +138,4 @@ function page(title, body, { equipe = false } = {}) {
 <style>${CSS}</style></head><body><header class="top"><b>Ankhora</b>${nav}</header><main class="wrap">${body}</main></body></html>`;
 }
 
-module.exports = { esc, page };
+module.exports = { esc, page, photo, photoEtat };

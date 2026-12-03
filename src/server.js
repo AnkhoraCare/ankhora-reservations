@@ -9,7 +9,7 @@ const shopify = require('./shopify');
 const R = require('./repas');
 const S = require('./soins');
 const ADDONS = { soin: 'ankhora-soin', nuit: 'ankhora-nuit' };
-const { esc, page } = require('./views');
+const { esc, page, photo, photoEtat } = require('./views');
 
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ankhora.db');
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -65,15 +65,16 @@ function createApp(db) {
 
   function formCommande(err, v = {}) {
     return page('Réserver ma journée', `
-      <p class="lbl">Réserver ma journée</p><h1>Choisissez votre date</h1>
-      <p>Entrez votre numéro de commande et le courriel utilisé lors de l’achat.</p>
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver" class="card">
+        <p class="lbl">Votre commande</p><h3>Retrouvons votre parcours</h3>
+        <p class="muted">Entrez le numéro de votre commande (il commence par AK) et le courriel utilisé lors de l’achat. Vous les trouverez dans votre courriel de confirmation.</p>
         <label for="c">Numéro de commande</label><input id="c" name="commande" placeholder="AK1001" value="${esc(v.commande)}" required autocomplete="off">
         <label for="m">Courriel</label><input id="m" name="courriel" type="email" value="${esc(v.courriel)}" required autocomplete="email">
-        <button class="btn">Voir mes parcours</button>
+        <button class="btn">Voir mon parcours</button>
       </form>
-      <p class="muted">Vous préférez parler à quelqu’un ? Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`);
+      <p class="muted">Vous préférez parler à quelqu’un ? Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`,
+    { hero: { img: photo('pyramide'), eyebrow: 'Réserver ma journée', title: 'Votre journée vous attend', sub: 'Choisissez le moment où vous viendrez vous déposer à Ankhora.' }, etape: 1 });
   }
 
   // Lignes de la commande à réserver. Les ajouts (soins, nuit) se rattachent au parcours de la même commande.
@@ -105,20 +106,29 @@ function createApp(db) {
     return (settings(db).repas_inclus || {})[x.p.handle] || [];
   }
 
-  function pageCommande(t, cmd, msg) {
+  function pageCommande(t, cmd, msg, confirme) {
     const lignes = lignesReservables(cmd);
     const items = lignes.map((x) => `
-      <div class="card"><p class="lbl">${esc(x.p.nom)}</p><h3>${esc(x.l.titre)}</h3>
-        ${x.l.variante && x.l.variante !== 'Default Title' ? `<p>${esc(x.l.variante)}</p>` : ''}
-        ${x.soins.length ? `<p>Soin${x.soins.length > 1 ? 's' : ''} : ${x.soins.map((so) => esc(`${so.type} ${so.duree} min`)).join(', ')}</p>` : ''}
-        ${x.nuit ? `<p>Soin nocturne d’intégration${x.espace ? ' · ' + esc(x.espace) : ''}</p>` : ''}
+      <div class="card cl-item"><div class="cl-item__img" style="background-image:url('${photoEtat(x.etat, x.p.nuit || x.nuit ? 'terrasse' : 'bienetre')}')"></div><div>
+        <p class="lbl">${esc(x.p.nom)}</p><h3>${esc(x.l.titre)}</h3>
+        <ul class="cl-tags">
+          ${x.etat ? `<li>${esc(x.etat)}</li>` : ''}
+          ${x.p.nuit && x.espace ? `<li class="e">Soin nocturne · ${esc(x.espace)}</li>` : ''}
+          ${x.nuit ? `<li class="e">Soin nocturne d’intégration${x.espace ? ' · ' + esc(x.espace) : ''}</li>` : ''}
+          ${x.soins.map((so) => `<li class="e">${esc(`${so.type} · ${so.duree} min`)}</li>`).join('')}
+        </ul>
         ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
         ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
-      </div>`).join('');
-    return page('Vos parcours', `
-      <p class="lbl">Commande ${esc(cmd.name)}</p><h1>Bonjour ${esc(cmd.nom.split(' ')[0])}</h1>
+      </div></div>`).join('');
+    const prenom = esc(cmd.nom.split(' ')[0]);
+    const hero = confirme
+      ? { img: photoEtat((lignes[0] || {}).etat), eyebrow: `Commande ${esc(cmd.name)}`, title: `C’est confirmé, ${prenom}`, sub: 'Nous avons hâte de vous recevoir.' }
+      : { img: photoEtat((lignes[0] || {}).etat), eyebrow: `Commande ${esc(cmd.name)}`, title: `Bonjour ${prenom}`, sub: 'Voici votre parcours. Il ne reste qu’à choisir votre journée.' };
+    return page(confirme ? 'C’est confirmé' : 'Votre parcours', `
       ${msg ? `<p class="ok">${msg}</p>` : ''}
-      ${items || `<p class="card">Cette commande ne contient pas de parcours à réserver en ligne. Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`}`);
+      ${items || `<p class="card">Cette commande ne contient pas de parcours à réserver en ligne. Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`}
+      ${confirme ? `<div class="card"><p class="lbl">Avant votre visite</p><p>Vous recevrez un rappel quelques jours avant votre venue. Pour déplacer votre date, écrivez-nous à <a href="mailto:hello@ankhora.care">hello@ankhora.care</a> ou appelez-nous au <a href="tel:+14503240369">${PHONE}</a>, au moins 72 heures à l’avance.</p></div>` : ''}`,
+    { hero, etape: confirme ? 4 : 1 });
   }
 
   function pageDate(t, x, err) {
@@ -136,19 +146,20 @@ function createApp(db) {
         const n = Number(d.date.slice(8));
         if (!d.ouvert) return `<div class="day off">${n}</div>`;
         if (!d.ok) return `<div class="day full">${n}<small>complet</small></div>`;
-        return `<button class="day" name="date" value="${d.date}">${n}<small>${x.p.compte_place && d.restant <= 5 ? `reste ${d.restant} place${d.restant > 1 ? 's' : ''}` : 'disponible'}</small></button>`;
+        const peu = x.p.compte_place && d.restant <= 5;
+        return `<button class="day" name="date" value="${d.date}" aria-label="${esc(L.longDate(d.date))}">${n}<small class="${peu ? 'peu' : ''}">${peu ? `reste ${d.restant} place${d.restant > 1 ? 's' : ''}` : 'disponible'}</small></button>`;
       }));
       return `<div class="month"><h3>${MOIS[Number(m.key.slice(5)) - 1]} ${m.key.slice(0, 4)}</h3><div class="grid">
         ${['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'].map((j) => `<div class="h">${j}</div>`).join('')}${cells.join('')}</div></div>`;
     }).join('');
+    const sous = [x.etat, x.espace ? 'Soin nocturne · ' + x.espace : null].filter(Boolean).map(esc).join(' · ');
     return page('Choisir ma date', `
-      <p class="lbl">${esc(x.p.nom)}${x.etat ? ' · ' + esc(x.etat) : ''}${x.espace ? ' · ' + esc(x.espace) : ''}</p>
-      <h1>Choisissez votre date</h1>
       <p class="muted">Touchez une journée disponible. Les journées grisées sont fermées ou complètes.</p>
       ${x.p.nuit || x.nuit ? `<p>Votre soin nocturne d’intégration commence le soir du jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
-      <p><a href="/reserver/commande?t=${t}">← Retour</a></p>`);
+      <p><a href="/reserver/commande?t=${t}">← Retour à mon parcours</a></p>`,
+    { hero: { img: photoEtat(x.etat), eyebrow: esc(x.p.nom) + (sous ? ' · ' + sous : ''), title: 'Choisissez votre date', sub: 'Les journées marquées d’un point sont disponibles.' }, etape: 2 });
   }
 
   function pageRepasClient(t, x, date, err) {
@@ -157,13 +168,15 @@ function createApp(db) {
       const nom = R.MOMENTS.find((y) => y.k === m).nom;
       return `<label>${nom}</label><select name="repas_${m}_0" required><option value="">Choisissez…</option>${(menu[m] || []).map((c) => `<option>${esc(c)}</option>`).join('')}</select>`;
     }).join('');
-    return page('Votre repas', `<p class="lbl">${esc(L.longDate(date))}</p><h1>Votre repas</h1>
+    return page('Votre repas', `
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer" class="card"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
+      <p class="lbl">Inclus dans votre parcours</p><h3>Que souhaitez-vous manger ?</h3>
       <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1">${champs}
       ${momentsInclus(x).includes('dejeuner') ? '<p class="muted" style="margin-top:14px">Le petit-déjeuner du lendemain est inclus.</p>' : ''}
       <button class="btn">Confirmer ma réservation</button></form>
-      <p><a href="/reserver/date?t=${t}&l=${x.i}">← Changer de date</a></p>`);
+      <p><a href="/reserver/date?t=${t}&l=${x.i}">← Changer de date</a></p>`,
+    { hero: { img: photo('terrasse'), eyebrow: esc(L.longDate(date)), title: 'Votre repas', sub: 'Préparé pour vous, le jour de votre visite.' }, etape: 3 });
   }
 
   // Lien signé du courriel de confirmation : /r?c=AK1001&s=<hmac>
@@ -366,7 +379,8 @@ function createApp(db) {
     const esp = L.espaces(db, true);
     const produits = db.prepare('SELECT * FROM produits ORDER BY rowid').all();
     return page('Réglages', `
-      <p class="lbl">Réglages</p><h1>Réglages</h1>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
+      <p class="lbl">Réglages</p><h1>Réglages</h1>
+      <p><a class="btn btn--line" href="/equipe/apercu" target="_blank">Voir ce que voit le client (aperçu)</a></p>${msg ? `<p class="ok">${esc(msg)}</p>` : ''}
       <form method="post" action="/equipe/reglages" class="card">
         <h2>Journée</h2>
         <div class="row2">
@@ -499,6 +513,7 @@ function createApp(db) {
         }
         const menu = R.menu(db);
         if (choix.some((m) => !(menu[m] || []).includes(f[`repas_${m}_0`]))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.'));
+        if (cmd.demo) return send(res, 200, pageCommande(f.t, cmd, `Aperçu : la réservation serait confirmée pour le <b>${esc(L.longDate(f.date))}</b>. Rien n’a été enregistré.`, true));
         const r = L.reserver(db, {
           date: f.date, produit: x.p.handle, etat: x.etat, espaceNom: x.espace, nuit: x.nuit, nom: cmd.nom, courriel: cmd.email,
           telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, source: 'client',
@@ -508,7 +523,7 @@ function createApp(db) {
         if (momentsInclus(x).includes('dejeuner')) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
         R.remplacer(db, r.id, items);
         for (const so of x.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id });
-        return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>. Nous avons hâte de vous recevoir.`));
+        return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>.`, true));
       }
 
       // Équipe
@@ -563,6 +578,14 @@ function createApp(db) {
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
           S.suivreReservation(db, Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
+        }
+        if (p === '/equipe/apercu') {
+          // Aperçu de ce que voit le client, avec une commande fictive (rien n’est enregistré)
+          const demo = { demo: true, name: 'AK0000', email: 'apercu@ankhora.care', nom: 'Marie Aperçu', telephone: '', lignes: [
+            { id: 'demo-p', handle: 'ankhora-signature', titre: 'Parcours Signature', variante: url.searchParams.get('etat') || 'Calme & Régulation', quantite: 1 },
+            { id: 'demo-n', handle: 'ankhora-nuit', titre: 'Soin nocturne d’intégration', variante: 'L’Expansive', quantite: 1 },
+            { id: 'demo-s', handle: 'ankhora-soin', titre: 'Soin de bio-optimisation', variante: 'Crânio-sensoriel / 45 min', quantite: 1 }] };
+          return redirect(res, '/reserver/commande?t=' + newToken(demo));
         }
         if (p === '/equipe/shopify') {
           if (!shopify.configured()) return send(res, 200, page('Shopify', `<p class="err">Shopify n’est pas encore branché. Variables vides dans Render : ${['SHOPIFY_SHOP', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET'].filter((k) => !(process.env[k] || '').trim()).join(', ')}.</p>`, { equipe: true }));
