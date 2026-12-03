@@ -136,7 +136,7 @@ function createApp(db) {
         const n = Number(d.date.slice(8));
         if (!d.ouvert) return `<div class="day off">${n}</div>`;
         if (!d.ok) return `<div class="day full">${n}<small>complet</small></div>`;
-        return `<button class="day" name="date" value="${d.date}">${n}<small>${x.p.compte_place ? `${d.restant} place${d.restant > 1 ? 's' : ''}` : 'libre'}</small></button>`;
+        return `<button class="day" name="date" value="${d.date}">${n}<small>${x.p.compte_place && d.restant <= 5 ? `reste ${d.restant} place${d.restant > 1 ? 's' : ''}` : 'disponible'}</small></button>`;
       }));
       return `<div class="month"><h3>${MOIS[Number(m.key.slice(5)) - 1]} ${m.key.slice(0, 4)}</h3><div class="grid">
         ${['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'].map((j) => `<div class="h">${j}</div>`).join('')}${cells.join('')}</div></div>`;
@@ -144,6 +144,7 @@ function createApp(db) {
     return page('Choisir ma date', `
       <p class="lbl">${esc(x.p.nom)}${x.etat ? ' · ' + esc(x.etat) : ''}${x.espace ? ' · ' + esc(x.espace) : ''}</p>
       <h1>Choisissez votre date</h1>
+      <p class="muted">Touchez une journée disponible. Les journées grisées sont fermées ou complètes.</p>
       ${x.p.nuit || x.nuit ? `<p>Votre nuit commence le jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
