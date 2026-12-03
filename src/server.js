@@ -145,7 +145,7 @@ function createApp(db) {
       <p class="lbl">${esc(x.p.nom)}${x.etat ? ' · ' + esc(x.etat) : ''}${x.espace ? ' · ' + esc(x.espace) : ''}</p>
       <h1>Choisissez votre date</h1>
       <p class="muted">Touchez une journée disponible. Les journées grisées sont fermées ou complètes.</p>
-      ${x.p.nuit || x.nuit ? `<p>Votre nuit commence le jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
+      ${x.p.nuit || x.nuit ? `<p>Votre soin nocturne d’intégration commence le soir du jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
       <p><a href="/reserver/commande?t=${t}">← Retour</a></p>`);
