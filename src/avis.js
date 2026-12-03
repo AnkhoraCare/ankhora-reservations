@@ -1,0 +1,52 @@
+// Avis de réservation : événements Klaviyo (courriel à l'équipe, et plus tard au client).
+'use strict';
+const L = require('./logic');
+const R = require('./repas');
+
+const EQUIPE = process.env.AVIS_EQUIPE || 'hello@ankhora.care';
+const BASE = process.env.BASE_URL || 'https://reservations.ankhora.care';
+
+function configure() { return Boolean(process.env.KLAVIYO_API_KEY); }
+
+/** Détails complets d'une réservation, prêts pour un courriel */
+function details(db, id) {
+  const r = db.prepare(`SELECT r.*, p.nom produit_nom, e.nom espace_nom FROM reservations r
+    JOIN produits p ON p.handle = r.produit LEFT JOIN espaces e ON e.id = r.espace_id WHERE r.id = ?`).get(id);
+  if (!r) return null;
+  const repas = R.deReservation(db, id).map((x) => `${R.MOMENTS.find((m) => m.k === x.moment).nom} : ${x.choix}${x.quantite > 1 ? ' ×' + x.quantite : ''}`);
+  const soins = db.prepare(`SELECT type, duree FROM soins WHERE reservation_id = ? AND statut = 'confirme'`).all(id).map((s) => `${s.type} ${s.duree} min`);
+  const [prenom, ...reste] = String(r.nom).split(' ');
+  return {
+    reservation_id: r.id, commande: r.commande || '', prenom, nom: reste.join(' '), nom_complet: r.nom,
+    courriel: r.courriel || '', telephone: r.telephone || '', date: r.date, date_texte: L.longDate(r.date),
+    parcours: r.produit_nom, etat: r.etat || '', espace: r.espace_nom || '', personnes: r.personnes,
+    soins: soins.join(', '), repas: repas.join(' · '), note: r.note || '',
+    source: r.source === 'client' ? 'en ligne' : 'équipe', lien: `${BASE}/equipe?date=${r.date}`,
+  };
+}
+
+async function evenement(metrique, courriel, proprietes) {
+  const res = await fetch('https://a.klaviyo.com/api/events', {
+    method: 'POST',
+    headers: { Authorization: `Klaviyo-API-Key ${process.env.KLAVIYO_API_KEY}`, revision: '2025-10-15', 'Content-Type': 'application/vnd.api+json', Accept: 'application/vnd.api+json' },
+    body: JSON.stringify({ data: { type: 'event', attributes: {
+      metric: { data: { type: 'metric', attributes: { name: metrique } } },
+      profile: { data: { type: 'profile', attributes: { email: courriel } } },
+      properties: proprietes, unique_id: `${metrique}-${proprietes.reservation_id}-${Date.now()}`,
+    } } }),
+  });
+  if (!res.ok) throw new Error(`Klaviyo ${res.status} ${(await res.text()).slice(0, 200)}`);
+}
+
+/** Après une réservation en ligne : avis à l'équipe (+ événement client pour le futur courriel de confirmation) */
+async function nouvelleReservation(db, id) {
+  if (!configure()) return;
+  const d = details(db, id);
+  if (!d) return;
+  try {
+    await evenement('Ankhora · Nouvelle réservation', EQUIPE, d);
+    if (d.courriel) await evenement('Ankhora · Réservation confirmée', d.courriel, d);
+  } catch (e) { console.error('Avis Klaviyo :', e.message); }
+}
+
+module.exports = { details, nouvelleReservation, configure };

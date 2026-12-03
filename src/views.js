@@ -112,6 +112,31 @@ body.cl{background:#F6F1EA}
 @media (max-width:640px){.cl-hero{min-height:280px}.cl-hero__in{padding:96px 16px 36px}.cl-item{grid-template-columns:1fr}.cl-item__img{width:100%;height:170px}.cl .day{min-height:52px;border-radius:10px}.cl button.day:after{top:6px;right:6px}.cl .month{padding:16px 10px}.cl-steps li{padding:6px 10px;font-size:11px}}
 `;
 
+const CSS_AVIS = `
+.avis{position:fixed;right:20px;bottom:20px;z-index:50;display:flex;flex-direction:column;gap:10px;max-width:360px}
+.avis a{display:block;text-decoration:none;background:#1A1714;color:#ECE4D7;border-radius:16px;padding:16px 18px 16px 18px;box-shadow:0 16px 40px rgba(26,23,20,.35);border-left:4px solid #C57B4E;animation:avis .35s ease-out}
+.avis a b{display:block;font-family:'Source Serif 4',Georgia,serif;font-weight:400;font-size:19px;color:#fff;margin:2px 0 4px}
+.avis a small{display:block;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#C57B4E}
+.avis a span{display:block;font-size:14px;line-height:1.5}
+.avis a em{display:block;font-style:normal;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#fff;margin-top:8px}
+@keyframes avis{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
+`;
+// Avis « Nouvelle réservation » dans le tableau : vérifie chaque minute, retient la dernière vue dans ce navigateur
+const JS_AVIS = `<div class="avis" id="avis" aria-live="polite"></div><script>(function(){
+var K='ak_avis_vu',titre=document.title,box=document.getElementById('avis');
+function lire(){try{return Number(localStorage.getItem(K))||0}catch(e){return 0}}
+function ecrire(v){try{localStorage.setItem(K,String(v))}catch(e){}}
+function txt(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
+function voir(){var vu=lire();fetch('/equipe/nouveautes?depuis='+vu,{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  if(!vu){ecrire(j.max);return}
+  if(!j.nouvelles.length)return;
+  j.nouvelles.forEach(function(n){var a=document.createElement('a');a.href='/equipe?date='+n.date;
+    a.innerHTML='<small>Nouvelle réservation · '+txt(n.commande)+'</small><b>'+txt(n.nom_complet)+'</b><span>'+txt(n.parcours)+(n.etat?' · '+txt(n.etat):'')+'<br>'+txt(n.date_texte)+(n.espace?' · '+txt(n.espace):'')+(n.soins?'<br>Soin : '+txt(n.soins):'')+(n.repas?'<br>'+txt(n.repas):'')+'</span><em>Voir dans le tableau →</em>';
+    a.addEventListener('click',function(){ecrire(j.max)});box.appendChild(a)});
+  document.title='('+j.nouvelles.length+') '+titre;ecrire(j.max);
+}).catch(function(){})}
+voir();setInterval(voir,60000);})();</script>`;
+
 const ETAPES = ['Votre parcours', 'Votre date', 'Votre repas', 'Confirmé'];
 
 function page(title, body, { equipe = false, hero = null, etape = 0 } = {}) {
@@ -135,7 +160,7 @@ ${steps}<main class="wrap">${body}</main>
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Ankhora</title><meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:opsz,wght@8..60,400&display=swap">
-<style>${CSS}</style></head><body><header class="top"><b>Ankhora</b>${nav}</header><main class="wrap">${body}</main></body></html>`;
+<style>${CSS}${equipe ? CSS_AVIS : ''}</style></head><body><header class="top"><b>Ankhora</b>${nav}</header><main class="wrap">${body}</main>${equipe ? JS_AVIS : ''}</body></html>`;
 }
 
 module.exports = { esc, page, photo, photoEtat };

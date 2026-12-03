@@ -8,6 +8,7 @@ const L = require('./logic');
 const shopify = require('./shopify');
 const R = require('./repas');
 const S = require('./soins');
+const A = require('./avis');
 const ADDONS = { soin: 'ankhora-soin', nuit: 'ankhora-nuit' };
 const { esc, page, photo, photoEtat } = require('./views');
 
@@ -523,6 +524,7 @@ function createApp(db) {
         if (momentsInclus(x).includes('dejeuner')) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
         R.remplacer(db, r.id, items);
         for (const so of x.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id });
+        A.nouvelleReservation(db, r.id);
         return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>.`, true));
       }
 
@@ -578,6 +580,14 @@ function createApp(db) {
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
           S.suivreReservation(db, Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
+        }
+        if (p === '/equipe/nouveautes') {
+          // Réservations faites en ligne depuis la dernière vue (pour l’avis dans le tableau)
+          const depuis = Number(url.searchParams.get('depuis')) || 0;
+          const max = db.prepare(`SELECT COALESCE(MAX(id), 0) m FROM reservations WHERE source = 'client'`).get().m;
+          const rows = depuis ? db.prepare(`SELECT id FROM reservations WHERE source = 'client' AND statut = 'confirmee' AND id > ? ORDER BY id DESC LIMIT 5`).all(depuis) : [];
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify({ max, nouvelles: rows.map((x) => A.details(db, x.id)) }));
         }
         if (p === '/equipe/apercu') {
           // Aperçu de ce que voit le client, avec une commande fictive (rien n’est enregistré)
