@@ -222,6 +222,25 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(r.status, 200);
   assert.strictEqual(settings(db2).places_par_jour, 10);
   assert.ok(L.espaces(db2).some((e) => e.nom === 'La Lumineuse'));
+  // Recherche équipe
+  r = await post('/equipe/reserver', { date: m[1], produit: 'ankhora-signature', nom: 'Élodie Bélanger', courriel: 'Elo.B@Exemple.ca', telephone: '(450) 555-0199', commande: 'ak1077', hors: '1' }, { cookie });
+  assert.strictEqual(r.status, 303, 'réservation équipe enregistrée');
+  shopify.chercherCommandes = async () => [
+    { name: 'AK1077', nom: 'Élodie Bélanger', email: 'elo.b@exemple.ca', telephone: '', creee: m[1] + 'T10:00:00Z', annulee: false, lignes: ['Parcours Signature'] },
+    { name: 'AK1088', nom: 'Élodie Bélanger', email: 'elo.b@exemple.ca', telephone: '', creee: m[1] + 'T10:00:00Z', annulee: false, lignes: ['Parcours Découverte · Calme'] }];
+  for (const q of ['AK1077', '#ak1077', 'elodie', 'BELANGER elodie', 'elo.b@exemple.ca', '555 0199', '4505550199']) {
+    html = await (await fetch(`${base}/equipe/recherche?q=${encodeURIComponent(q)}`, { headers: { cookie } })).text();
+    assert.ok(html.includes('Élodie Bélanger') && html.includes('AK1077'), 'recherche : ' + q);
+  }
+  assert.ok(html.includes('AK1088') && html.includes('pas encore réservée'), 'commande Shopify non réservée affichée');
+  assert.ok(html.split('pas encore réservées')[0].includes('AK1077'), 'trouvée dans les réservations');
+  assert.ok(!(html.split('pas encore réservées')[1] || '').includes('AK1077'), 'commande déjà réservée pas répétée');
+  html = await (await fetch(`${base}/equipe/recherche?q=zzzz`, { headers: { cookie } })).text();
+  assert.ok(html.includes('Aucune réservation trouvée'));
+  html = await (await fetch(`${base}/equipe/recherche?q=elodie`)).text();
+  assert.ok(!html.includes('Bélanger'), 'recherche protégée par le mot de passe');
+  html = await (await fetch(`${base}/equipe`, { headers: { cookie } })).text();
+  assert.ok(html.includes('action="/equipe/recherche"'), 'loupe dans la barre');
   srv.close();
   console.log('Tous les tests passent.');
 })().catch((e) => { console.error(e); process.exit(1); });

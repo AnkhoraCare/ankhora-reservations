@@ -551,6 +551,31 @@ function createApp(db) {
           const d = url.searchParams.get('date');
           return send(res, 200, pageJournee(/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : L.today(), url.searchParams.get('ok')));
         }
+        if (p === '/equipe/recherche') {
+          const q = (url.searchParams.get('q') || '').trim();
+          const res1 = L.rechercher(db, q);
+          let cmds = [], errS = '';
+          if (q.length >= 2 && shopify.configured()) {
+            try { cmds = await shopify.chercherCommandes(q); } catch (e) { errS = e.message; }
+          }
+          const dejaRes = new Set(db.prepare("SELECT DISTINCT commande FROM reservations WHERE commande IS NOT NULL AND statut = 'confirmee'").all().map((x) => x.commande));
+          const nonRes = cmds.filter((c) => !c.annulee && !dejaRes.has(c.name));
+          const lignes = res1.map((r) => `<tr>
+            <td><a href="/equipe?date=${r.date}"><b>${esc(L.longDate(r.date))}</b></a>${r.statut === 'annulee' ? ' <span class="pill pill--e">annulée</span>' : ''}</td>
+            <td><b>${esc(r.nom)}</b>${r.personnes > 1 ? ` <span class="pill">${r.personnes} pers.</span>` : ''}<br><span class="muted">${esc(r.telephone || '')} ${esc(r.courriel || '')}</span></td>
+            <td>${esc(r.produit_nom)}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}${r.espace_nom ? `<br><span class="pill pill--e">${esc(r.espace_nom)}</span>` : ''}</td>
+            <td>${esc(r.commande || '')}<br><span class="muted">${r.source === 'client' ? 'en ligne' : 'équipe'}</span></td>
+            <td>${r.statut === 'annulee' ? '' : `<a class="btn btn--line btn--sm" href="/equipe/modifier?id=${r.id}">Modifier</a>`}</td></tr>`).join('');
+          const lignesC = nonRes.map((c) => `<tr><td><b>${esc(c.name)}</b><br><span class="muted">${esc(L.longDate(c.creee.slice(0, 10)))}</span></td>
+            <td><b>${esc(c.nom)}</b><br><span class="muted">${esc(c.telephone)} ${esc(c.email)}</span></td>
+            <td>${c.lignes.map(esc).join('<br>')}</td><td><span class="pill">pas encore réservée</span></td></tr>`).join('');
+          return send(res, 200, page('Recherche', `
+            <p class="lbl">Recherche</p><h1>${q ? `« ${esc(q)} »` : 'Rechercher'}</h1>
+            <form method="get" action="/equipe/recherche" class="card" style="display:flex;gap:10px;flex-wrap:wrap"><input name="q" type="search" value="${esc(q)}" placeholder="Numéro de commande, nom, prénom, courriel ou téléphone" style="flex:1;min-width:220px" autofocus><button class="btn">Rechercher</button></form>
+            ${q.length < 2 ? '<p class="muted">Entrez au moins 2 caractères.</p>' : `
+            <div class="res-sec"><h2>Réservations</h2>${res1.length ? `<div class="tscroll"><table><thead><tr><th>Date</th><th>Client</th><th>Parcours</th><th>Commande</th><th></th></tr></thead><tbody>${lignes}</tbody></table></div>` : '<p class="muted">Aucune réservation trouvée.</p>'}</div>
+            ${shopify.configured() ? `<div class="res-sec"><h2>Commandes Shopify pas encore réservées</h2>${errS ? `<p class="err">Shopify : ${esc(errS)}</p>` : nonRes.length ? `<div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th></th></tr></thead><tbody>${lignesC}</tbody></table></div>` : '<p class="muted">Aucune.</p>'}</div>` : ''}`}`, { equipe: true }));
+        }
         if (p === '/equipe/reserver' && req.method === 'POST') {
           const f = await body(req);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '') || !(f.nom || '').trim()) return send(res, 400, pageJournee(L.today(), null, 'Date et nom obligatoires.'));

@@ -16,6 +16,14 @@ h1{font-size:clamp(32px,5vw,48px)}h2{font-size:26px}h3{font-size:20px}
 .top a{color:var(--s);text-decoration:none;font-size:14px;letter-spacing:.12em;text-transform:uppercase}
 .top b{font-family:'Source Serif 4',Georgia,serif;font-weight:400;font-size:22px;letter-spacing:.2em;text-transform:uppercase}
 .top nav{display:flex;gap:18px;flex-wrap:wrap}
+.cherche{flex:1;max-width:420px;display:flex;align-items:center;gap:10px;border:1px solid #4A423C;background:#241E1A;padding:0 14px;color:var(--l)}
+.cherche:focus-within{border-color:var(--e)}
+.cherche input{flex:1;background:transparent;border:0;color:#fff;font:16px 'Source Sans 3',Arial,sans-serif;padding:11px 0;outline:none;min-width:0}
+.cherche input::placeholder{color:#9C9087}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.res-sec{margin-top:36px}
+.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}.tscroll table{min-width:640px}
+@media (max-width:700px){.cherche{order:3;max-width:none;flex-basis:100%}}
 .wrap{max-width:980px;margin:0 auto;padding:36px 20px 64px}
 .lbl{font-size:12px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;color:var(--st);margin:0 0 8px}
 .card{background:#fff;border:1px solid var(--l);padding:24px;margin:0 0 16px}
@@ -155,7 +163,7 @@ ${steps}<main class="wrap">${body}</main>
 </body></html>`;
   }
   const nav = equipe
-    ? `<nav><a href="/equipe">Journée</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
+    ? `<form class="cherche" method="get" action="/equipe/recherche" role="search"><label for="q" class="sr">Rechercher</label><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="q" name="q" type="search" placeholder="Commande, nom, courriel, téléphone" autocomplete="off"></form><nav><a href="/equipe">Journée</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
     : `<nav><a href="https://ankhora.care">ankhora.care</a></nav>`;
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Ankhora</title><meta name="robots" content="noindex">

@@ -191,4 +191,22 @@ function modifier(db, id, c, horsCapacite) {
   return { ok: true };
 }
 
-module.exports = { modifier, jour, setJour, importer, today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };
+const plat = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const chiffres = (x) => String(x || '').replace(/\D/g, '');
+/** Recherche équipe : numéro de commande, nom, prénom, courriel ou téléphone */
+function rechercher(db, texte) {
+  const q = plat(texte).replace(/^#/, '');
+  if (q.length < 2) return [];
+  const mots = q.split(/\s+/).filter(Boolean);
+  const tel = chiffres(texte);
+  const rows = db.prepare(`SELECT r.*, p.nom produit_nom, e.nom espace_nom FROM reservations r
+    JOIN produits p ON p.handle = r.produit LEFT JOIN espaces e ON e.id = r.espace_id ORDER BY r.date DESC, r.id DESC`).all();
+  return rows.filter((r) => {
+    const t = plat([r.commande, r.nom, r.courriel].join(' '));
+    if (mots.every((m) => t.includes(m))) return true;
+    if (tel.length >= 4 && chiffres(r.telephone).includes(tel)) return true;
+    return false;
+  }).slice(0, 100);
+}
+
+module.exports = { rechercher, modifier, jour, setJour, importer, today, addDays, weekday, longDate, JOURS, produit, espaces, occupation, espacesOccupes, encadrement, verifier, calendrier, reserver, journee, TZ };

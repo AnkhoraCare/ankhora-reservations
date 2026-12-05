@@ -70,4 +70,22 @@ async function trouverCommande(numero, courriel, sansCourriel) {
   };
 }
 
-module.exports = { gql, configured, trouverCommande, normaliserNumero };
+/** Recherche de commandes pour l'équipe : numéro, nom, courriel ou téléphone */
+async function chercherCommandes(texte) {
+  const t = String(texte || '').trim();
+  if (!t) return [];
+  const num = normaliserNumero(t);
+  const q = /^AK\d+$/.test(num) ? `name:${num}` : t.includes('@') ? `email:${t}` : t.replace(/[^\p{L}\p{N}@.+\- ]/gu, ' ');
+  const data = await gql(`query($q:String!){ orders(first:10, sortKey:CREATED_AT, reverse:true, query:$q){ nodes{
+      name email phone createdAt cancelledAt displayFinancialStatus
+      customer{ firstName lastName phone } billingAddress{ firstName lastName phone }
+      lineItems(first:20){ nodes{ title variantTitle quantity } } } } }`, { q });
+  return data.orders.nodes.map((o) => {
+    const c = o.customer || o.billingAddress || {};
+    return { name: o.name, email: o.email || '', telephone: o.phone || c.phone || (o.billingAddress || {}).phone || '',
+      nom: [c.firstName, c.lastName].filter(Boolean).join(' '), creee: o.createdAt, annulee: Boolean(o.cancelledAt),
+      paiement: o.displayFinancialStatus, lignes: o.lineItems.nodes.map((l) => l.title + (l.variantTitle ? ' · ' + l.variantTitle : '') + (l.quantity > 1 ? ' ×' + l.quantity : '')) };
+  });
+}
+
+module.exports = { gql, configured, trouverCommande, normaliserNumero, chercherCommandes };
