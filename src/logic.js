@@ -118,7 +118,7 @@ function reserver(db, r) {
   if (!v.ok) return v;
   if (r.ligne_id) {
     const deja = db.prepare(`SELECT COALESCE(SUM(MAX(personnes, 1)), 0) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`).get(r.ligne_id).n;
-    if (deja >= (r.quantite || 1)) return { ok: false, raison: 'Ce parcours est déjà réservé.' };
+    if (deja + (r.personnes || 1) > (r.quantite || 1)) return { ok: false, raison: deja ? 'Ce parcours est déjà réservé.' : 'Il n’y a pas assez de parcours dans cette commande pour ce nombre de personnes.' };
   }
   const info = db.prepare(`INSERT INTO reservations
     (date, produit, etat, espace_id, nom, courriel, telephone, commande, ligne_id, personnes, source, hors_capacite, note, cle_import)

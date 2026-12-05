@@ -194,13 +194,16 @@ function createApp(db) {
     const lignes = parcours.length ? parcours
       : cmd.lignes.map((l, i) => ({ l, i, p: l.handle === ADDONS.soin ? L.produit(db, ADDONS.soin) : null })).filter((x) => x.p);
     return lignes.map(({ l, i, p }, n) => {
-      const faites = db.prepare(`SELECT date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`).all(l.id).map((r) => r.date);
+      const resv = db.prepare(`SELECT date, personnes FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`).all(l.id);
+      const faites = resv.map((r) => r.date);
+      const places = resv.reduce((t, r) => t + Math.max(1, Number(r.personnes) || 1), 0);
+      const faitesTxt = resv.map((r) => (r.personnes > 1 ? `${L.longDate(r.date)} · ${r.personnes} personnes` : L.longDate(r.date)));
       const parts = l.variante === 'Default Title' ? [] : l.variante.split(' / ');
       const seul = l.handle === ADDONS.soin;
       const ajoutNuit = n === 0 && nuit && !p.nuit;
       const espace = p.nuit ? parts[1] || null : ajoutNuit && nuit !== 'Le premier libre' ? nuit : null;
       return {
-        i, l, p, etat: seul ? null : ETATS_CLIENT.includes(parts[0]) ? parts[0] : null, aChoisir: !seul && PARCOURS_AVEC_ETAT.includes(p.handle) && !ETATS_CLIENT.includes(parts[0]), espace, nuit: Boolean(ajoutNuit), faites, reste: l.quantite - faites.length,
+        i, l, p, etat: seul ? null : ETATS_CLIENT.includes(parts[0]) ? parts[0] : null, aChoisir: !seul && PARCOURS_AVEC_ETAT.includes(p.handle) && !ETATS_CLIENT.includes(parts[0]), espace, nuit: Boolean(ajoutNuit), faites, faitesTxt, reste: Math.max(0, l.quantite - places),
         soins: seul ? [S.depuisVariante(l.variante)].filter(Boolean) : n === 0 ? soins : [],
       };
     });
@@ -236,8 +239,9 @@ function createApp(db) {
     const menu = R.menu(db); const rp = repasPour(x); const pr = prixRepas();
     const out = { repas: [], soin: null, nuit: null, lignes: [], total: 0 };
     const restePourLaNuit = Boolean(x.p.nuit || x.nuit || (f.nuit_ajout && NUITS_PRIX[f.nuit_ajout]));
-    for (const m of rp.sus) {
-      const c = f[`sus_${m}`];
+    const np = nbPers(x, f.personnes);
+    for (const m of rp.sus) for (let k = 0; k < np; k++) {
+      const c = f[k ? `sus_${m}_${k}` : `sus_${m}`];
       if (!c || (m === 'souper' && !restePourLaNuit)) continue;
       if (!(menu[m] || []).includes(c)) return null;
       out.repas.push({ moment: m, choix: c }); out.lignes.push(`${nomMoment(m)} (${c}) ${argent(pr[m])}`); out.total += pr[m];
@@ -268,7 +272,7 @@ function createApp(db) {
           ${x.nuit ? `<li class="e">Soin nocturne d’intégration${x.espace ? ' · ' + esc(x.espace) : ''}</li>` : ''}
           ${x.soins.map((so) => `<li class="e">${esc(`${so.type} · ${so.duree} min`)}</li>`).join('')}
         </ul>
-        ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
+        ${x.faitesTxt.map((d) => `<p class="ok">Réservé : <b>${esc(d)}</b></p>`).join('')}
         ${x.reste > 0 && x.l.echeance ? `<p class="muted">À vivre au plus tard le ${esc(L.longDate(x.l.echeance))}</p>` : ''}
         ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
       </div></div>`).join('');
@@ -283,7 +287,15 @@ function createApp(db) {
     { hero, etape: confirme ? 4 : 1 });
   }
 
-  function pageDate(t, x, err, etatChoisi) {
+  // Combien de personnes pour cette date (quand l'achat compte plusieurs parcours) : 1 par défaut
+  const nbPers = (x, v) => Math.min(Math.max(1, x.reste), Math.max(1, Number(v) || 1));
+  function choixPersonnes(x, val) {
+    if (x.reste < 2) return '';
+    return `<p class="lbl" id="lbl-pers">Pour combien de personnes, à cette date ?</p><fieldset class="card cl-etats" aria-labelledby="lbl-pers">
+      ${Array.from({ length: x.reste }, (_, k) => k + 1).map((n) => `<label class="cl-etat"><input type="radio" name="personnes" value="${n}" required${Number(val) === n ? ' checked' : ''}> ${n === 1 ? '1 personne' : `${n} personnes, la même journée`}</label>`).join('')}
+      <p class="muted">Votre achat compte ${x.reste} parcours à réserver. Les parcours non utilisés ici pourront être réservés à une autre date.</p></fieldset>`;
+  }
+  function pageDate(t, x, err, etatChoisi, persChoisi) {
     const cal = L.calendrier(db, x.p.handle, x.espace, x.nuit);
     const months = [];
     for (const d of cal) {
@@ -312,6 +324,7 @@ function createApp(db) {
       ${x.p.nuit || x.nuit ? `<p>Votre soin nocturne d’intégration commence le soir du jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
+      ${choixPersonnes(x, persChoisi)}
       ${x.aChoisir ? `<p class="lbl" id="lbl-etat">1. Comment voulez-vous vous sentir en repartant ?</p><fieldset class="card cl-etats" aria-labelledby="lbl-etat">
         ${ETATS_CLIENT.map((e, k) => `<label class="cl-etat"><input type="radio" name="etat" value="${esc(e)}" required${etatChoisi === e ? ' checked' : ''}> ${esc(e)}</label>`).join('')}
         <p class="muted">Votre parcours sera composé pour cet état. Vous hésitez ? Choisissez celui qui vous attire le plus : l’équipe pourra l’ajuster à votre arrivée.</p></fieldset>
@@ -322,9 +335,11 @@ function createApp(db) {
 
   function pageRepasClient(t, x, date, err, etat, f = {}) {
     const menu = R.menu(db); const rp = repasPour(x); const pr = prixRepas();
+    const np = nbPers(x, f.personnes);
+    const qui = (k) => (np > 1 ? ` · personne ${k + 1}` : '');
     const sel = (name, m, aucun) => `<select name="${name}"${aucun ? '' : ' required'}><option value="">${aucun || 'Choisissez…'}</option>${(menu[m] || []).map((c) => `<option${f[name] === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
-    const inclus = rp.inclus.filter((m) => m !== 'dejeuner').map((m) => `<label>${nomMoment(m)}</label>${sel(`repas_${m}_0`, m)}`).join('');
-    const sus = rp.sus.map((m) => `<label>${nomMoment(m)} · ${argent(pr[m])}${m === 'souper' && !rp.nuit ? ' <span class="muted">(si vous ajoutez un soin nocturne)</span>' : ''}</label>${sel(`sus_${m}`, m, 'Non merci')}`).join('');
+    const inclus = rp.inclus.filter((m) => m !== 'dejeuner').map((m) => Array.from({ length: np }, (_, k) => `<label>${nomMoment(m)}${qui(k)}</label>${sel(`repas_${m}_${k}`, m)}`).join('')).join('');
+    const sus = rp.sus.map((m) => Array.from({ length: np }, (_, k) => `<label>${nomMoment(m)}${qui(k)} · ${argent(pr[m])}${m === 'souper' && !rp.nuit ? ' <span class="muted">(si vous ajoutez un soin nocturne)</span>' : ''}</label>${sel(k ? `sus_${m}_${k}` : `sus_${m}`, m, 'Non merci')}`).join('')).join('');
     const radio = (name, val, txt, checked) => `<label class="cl-etat"><input type="radio" name="${name}" value="${esc(val)}"${checked ? ' checked' : ''}> ${txt}</label>`;
     const soins = SOINS_OFFRE.map((so) => `<p style="margin-top:12px"><b>${esc(so.type)}</b> · ${argent(so.prix[45])} (45 min) ou ${argent(so.prix[90])} (90 min)<br><span class="muted">${esc(so.texte)}</span></p>`).join('');
     const choixSoin = (name, lbl) => `<label>${lbl}</label><select name="${name}"><option value="">Non merci</option>${SOINS_OFFRE.map((so) => [45, 90].map((d) => {
@@ -336,7 +351,8 @@ function createApp(db) {
     return page('Votre repas et vos options', `
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
-      <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1">${etat ? `<input type="hidden" name="etat" value="${esc(etat)}">` : ''}
+      <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1"><input type="hidden" name="personnes" value="${np}">${etat ? `<input type="hidden" name="etat" value="${esc(etat)}">` : ''}
+      ${np > 1 ? `<p class="ok">Réservation pour <b>${np} personnes</b>.</p>` : ''}
       ${inclus ? `<div class="card"><p class="lbl">Inclus dans votre parcours</p><h3>Que souhaitez-vous manger ?</h3>${inclus}
         ${rp.inclus.includes('dejeuner') ? '<p class="muted" style="margin-top:14px">Le petit-déjeuner du lendemain est inclus.</p>' : ''}</div>` : ''}
       ${sus ? `<div class="card"><p class="lbl">Repas · en sus</p><h3>Voulez-vous manger sur place ?</h3>
@@ -819,34 +835,36 @@ function createApp(db) {
         const x = lignesReservables(cmd).find((y) => String(y.i) === f.l);
         if (!x || x.reste < 1) return redirect(res, '/reserver/commande?t=' + f.t);
         const etat = x.etat || (ETATS_CLIENT.includes(f.etat) ? f.etat : null);
-        if (x.aChoisir && !etat) return send(res, 400, pageDate(f.t, x, 'Choisissez l’état dans lequel vous voulez repartir.'));
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.', etat));
-        if (x.l.echeance && f.date > x.l.echeance) return send(res, 400, pageDate(f.t, x, `Choisissez une date au plus tard le ${L.longDate(x.l.echeance)}.`, etat));
+        const np = nbPers(x, f.personnes);
+        if (x.reste > 1 && !f.personnes) return send(res, 400, pageDate(f.t, x, 'Indiquez pour combien de personnes vous réservez cette date.', ETATS_CLIENT.includes(f.etat) ? f.etat : null));
+        if (x.aChoisir && !etat) return send(res, 400, pageDate(f.t, x, 'Choisissez l’état dans lequel vous voulez repartir.', null, np));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.', etat, np));
+        if (x.l.echeance && f.date > x.l.echeance) return send(res, 400, pageDate(f.t, x, `Choisissez une date au plus tard le ${L.longDate(x.l.echeance)}.`, etat, np));
         const rp = repasPour(x);
         const choix = rp.inclus.filter((m) => m !== 'dejeuner');
         if (!f.repas_ok) {
-          const v = L.verifier(db, f.date, x.p.handle, { espaceNom: x.espace, nuit: x.nuit });
-          if (!v.ok) return send(res, 409, pageDate(f.t, x, v.raison, etat));
-          return send(res, 200, pageRepasClient(f.t, x, f.date, null, etat));
+          const v = L.verifier(db, f.date, x.p.handle, { espaceNom: x.espace, nuit: x.nuit, personnes: np });
+          if (!v.ok) return send(res, 409, pageDate(f.t, x, v.raison, etat, np));
+          return send(res, 200, pageRepasClient(f.t, x, f.date, null, etat, { personnes: np }));
         }
         const menu = R.menu(db);
-        if (choix.some((m) => !(menu[m] || []).includes(f[`repas_${m}_0`]))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.', etat, f));
+        if (choix.some((m) => Array.from({ length: np }, (_, k) => f[`repas_${m}_${k}`]).some((c) => !(menu[m] || []).includes(c)))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.', etat, f));
         const ex = extrasDepuis(x, f, f.date);
         if (!ex) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Un de vos choix n’est pas valable. Vérifiez vos options.', etat, f));
         if (cmd.demo) return send(res, 200, pageCommande(f.t, cmd, `Aperçu : la réservation serait confirmée pour le <b>${esc(L.longDate(f.date))}</b>. Rien n’a été enregistré.`, true));
         const note = ex.lignes.length ? `À régler sur place : ${ex.lignes.join(' · ')} (total ${argent(ex.total)} avant taxes)` : null;
         const r = L.reserver(db, {
           date: f.date, produit: x.p.handle, etat, espaceNom: x.espace || ex.nuit || undefined, nuit: x.nuit || Boolean(ex.nuit), nom: cmd.nom, courriel: cmd.email,
-          telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, source: 'client', note,
+          telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, personnes: np, source: 'client', note,
         });
-        if (!r.ok) return send(res, 409, ex.nuit ? pageRepasClient(f.t, x, f.date, r.raison, etat, { ...f, nuit_ajout: '' }) : pageDate(f.t, x, r.raison, etat));
-        const items = choix.map((m) => ({ moment: m, choix: f[`repas_${m}_0`] })).concat(ex.repas);
-        if (rp.inclus.includes('dejeuner') || ex.nuit) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
+        if (!r.ok) return send(res, 409, ex.nuit ? pageRepasClient(f.t, x, f.date, r.raison, etat, { ...f, nuit_ajout: '' }) : pageDate(f.t, x, r.raison, etat, np));
+        const items = choix.flatMap((m) => Array.from({ length: np }, (_, k) => ({ moment: m, choix: f[`repas_${m}_${k}`] }))).concat(ex.repas);
+        if (rp.inclus.includes('dejeuner') || ex.nuit) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0], quantite: np });
         R.remplacer(db, r.id, items);
         for (const so of x.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id });
         for (const so of ex.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id, note: `Ajouté en ligne · à régler sur place (${argent(so.prix)})` });
         A.nouvelleReservation(db, r.id);
-        return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>.${ex.lignes.length ? `<br>Vos ajouts, à régler sur place : ${ex.lignes.map(esc).join(' · ')} (total ${argent(ex.total)} avant taxes).` : ''}`, true));
+        return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>${np > 1 ? `, pour <b>${np} personnes</b>` : ''}.${ex.lignes.length ? `<br>Vos ajouts, à régler sur place : ${ex.lignes.map(esc).join(' · ')} (total ${argent(ex.total)} avant taxes).` : ''}`, true));
       }
 
       // Équipe

@@ -350,6 +350,25 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok((await r.text()).includes('C’est réservé'), 'réservation CL');
   let ac = AC.lister(db2, { q: 'CL2545' }).rows[0];
   assert.strictEqual(ac.etape, 'reserve'); assert.strictEqual(ac.reservations.length, 1);
+  {
+    // Achat de 2 parcours : on choisit 1 ou 2 personnes pour la date ; une seule réservation pour le couple
+    const base0 = db2.prepare("SELECT * FROM achats WHERE numero = 'CL2545'").get();
+    db2.prepare("INSERT INTO achats (cle, source, numero, nom, courriel, libelle, produit, handle, variante, quantite, utilise, statut, ligne_id) VALUES ('t-77', 'ancien', 'CL7777', 'Duo Test', 'duo@ex.ca', ?, ?, ?, ?, 2, 0, 'actif', 'L-77')")
+      .run(base0.libelle, base0.produit, base0.handle, base0.variante);
+    r = await post('/reserver', { commande: 'CL7777', courriel: 'duo@ex.ca' }, { 'x-forwarded-for': '10.7.7.7' });
+    const t7 = new URL(r.headers.get('location'), base).searchParams.get('t');
+    html = await (await fetch(`${base}/reserver/date?t=${t7}&l=0`)).text();
+    assert.ok(html.includes('Pour combien de personnes') && html.includes('2 personnes, la même journée'), 'choix du nombre de personnes');
+    const d7 = html.match(/name="date" value="(\d{4}-\d{2}-\d{2})"/)[1];
+    r = await post('/reserver/confirmer', { t: t7, l: '0', date: d7 });
+    assert.ok((await r.text()).includes('Indiquez pour combien'), 'nombre obligatoire');
+    r = await post('/reserver/confirmer', { t: t7, l: '0', date: d7, personnes: '2' });
+    assert.ok((await r.text()).includes('2 personnes'), 'page des repas pour 2');
+    r = await post('/reserver/confirmer', { t: t7, l: '0', date: d7, personnes: '2', repas_ok: '1' });
+    assert.ok((await r.text()).includes('pour <b>2 personnes</b>'), 'réservé pour 2');
+    assert.strictEqual(db2.prepare("SELECT personnes FROM reservations WHERE commande = 'CL7777'").get().personnes, 2);
+    assert.strictEqual(AC.lister(db2, { q: 'CL7777' }).rows[0].etape, 'reserve', 'les 2 parcours sont réservés');
+  }
   // Avec le téléphone (AK0003, sans courriel), formats différents
   r = await post('/reserver', { commande: 'AK0003', courriel: '514.555.2222' });
   assert.strictEqual(r.status, 303, 'AK0003 + téléphone');
