@@ -225,6 +225,20 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
     assert.strictEqual(dp.moment, 'PM');
     let ven = L.today(); while (L.weekday(ven) !== 5) ven = L.addDays(ven, 1);
     assert.strictEqual(S2.dispo(db2, ven).find((t) => t.nom === 'Julie').moment, 'AM');
+    // Sur appel + fins de semaine 1 sur 3 (Sylvie : dimanche, à compter d'un dimanche donné)
+    const syl = S2.therapeutes(db2).find((t) => t.nom === 'Sylvie Roy');
+    let dim = L.addDays(L.today(), 1); while (L.weekday(dim) !== 0) dim = L.addDays(dim, 1);
+    r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${syl.id}`]: 'Sylvie Roy', [`th_c${syl.id}_0_am`]: '1', [`th_c${syl.id}_0_pm`]: '1', [`th_c${syl.id}_2_am`]: 'a',
+      [`th_freq${syl.id}`]: '3', [`th_fdeb${syl.id}`]: dim, [`th_max${syl.id}`]: '4', [`th_actif${syl.id}`]: '1' }, { cookie });
+    const sy = S2.therapeutes(db2).find((t) => t.nom === 'Sylvie Roy');
+    assert.deepStrictEqual(sy.creneaux, ['0am', '0pm']); assert.deepStrictEqual(sy.appel, ['2am']); assert.strictEqual(sy.fds_freq, 3);
+    const present = (d) => !!S2.dispo(db2, d).find((t) => t.nom === 'Sylvie Roy');
+    assert.ok(present(dim)); assert.ok(!present(L.addDays(dim, 7))); assert.ok(!present(L.addDays(dim, 14))); assert.ok(present(L.addDays(dim, 21)));
+    let mar = L.addDays(L.today(), 1); while (L.weekday(mar) !== 2) mar = L.addDays(mar, 1);
+    const dpS = S2.dispo(db2, mar).find((t) => t.nom === 'Sylvie Roy');
+    assert.strictEqual(dpS.moment, 'AM sur appel'); assert.ok(dpS.surAppel);
+    html = await (await fetch(`${base}/equipe/reglages`, { headers: { cookie } })).text();
+    assert.ok(html.includes(`name="th_c${syl.id}_2_am"`) && html.includes('>Appel<') && html.includes('1 sur 3'));
     // plusieurs nouvelles thérapeutes et espaces d'un coup
     assert.ok(html.includes('+ Ajouter une thérapeute') && html.includes('+ Ajouter un espace'));
     assert.ok(html.includes('i.name.replace(/_\\d+'), 'regex du bouton +');

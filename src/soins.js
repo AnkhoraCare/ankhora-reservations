@@ -23,6 +23,10 @@ function init(db) {
     CREATE INDEX IF NOT EXISTS idx_soins_date ON soins(date, statut);`);
   // Disponibilités par demi-journée : ["2am", "4pm", ...] (0 = dimanche). Vide = on garde les jours entiers.
   try { db.exec('ALTER TABLE therapeutes ADD COLUMN creneaux TEXT'); } catch (_) { /* existe déjà */ }
+  // Demi-journées « sur appel » (on l'appelle au besoin) et fréquence des fins de semaine (1 sur 2, 1 sur 3…)
+  try { db.exec("ALTER TABLE therapeutes ADD COLUMN appel TEXT NOT NULL DEFAULT '[]'"); } catch (_) { /* existe déjà */ }
+  try { db.exec('ALTER TABLE therapeutes ADD COLUMN fds_freq INTEGER NOT NULL DEFAULT 1'); } catch (_) { /* existe déjà */ }
+  try { db.exec('ALTER TABLE therapeutes ADD COLUMN fds_debut TEXT'); } catch (_) { /* existe déjà */ }
   // Équipe d'Ankhora (Valérie, 5 déc. 2026) : ajoutées une seule fois, sans disponibilités (à cocher dans Réglages)
   const existe = db.prepare('SELECT COUNT(*) n FROM therapeutes WHERE lower(nom) LIKE ?');
   const ajout = db.prepare("INSERT INTO therapeutes (nom, jours, max_par_jour, creneaux) VALUES (?, '[]', 4, '[]')");
@@ -45,7 +49,9 @@ function therapeutes(db, tous = false) {
   return db.prepare(`SELECT * FROM therapeutes ${tous ? '' : 'WHERE actif = 1'} ORDER BY nom`).all()
     .map((t) => {
       const creneaux = creneauxDe(t);
-      return { ...t, creneaux, jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => creneaux.includes(i + 'am') || creneaux.includes(i + 'pm')) };
+      let appel = [];
+      try { appel = JSON.parse(t.appel || '[]'); } catch (_) { appel = []; }
+      return { ...t, creneaux, appel, fds_freq: Math.max(1, Number(t.fds_freq) || 1), jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => [...creneaux, ...appel].some((c) => c === i + 'am' || c === i + 'pm')) };
     });
 }
 
@@ -66,11 +72,23 @@ function duJour(db, date) {
 function dispo(db, date) {
   const wd = L.weekday(date);
   const soins = duJour(db, date);
-  return therapeutes(db).filter((t) => t.jours.includes(wd)).map((t) => {
+  return therapeutes(db).filter((t) => t.jours.includes(wd) && finDeSemaineOk(t, date)).map((t) => {
     const n = soins.filter((s) => s.therapeute_id === t.id).length;
-    const am = t.creneaux.includes(wd + 'am'), pm = t.creneaux.includes(wd + 'pm');
-    return { ...t, am, pm, moment: am && pm ? 'journée' : am ? 'AM' : 'PM', assignes: n, restant: Math.max(0, t.max_par_jour - n) };
+    const etat = (m) => (t.creneaux.includes(wd + m) ? 'dispo' : t.appel.includes(wd + m) ? 'appel' : null);
+    const am = etat('am'), pm = etat('pm');
+    const parts = [am && 'AM' + (am === 'appel' ? ' sur appel' : ''), pm && 'PM' + (pm === 'appel' ? ' sur appel' : '')].filter(Boolean);
+    const moment = am === 'dispo' && pm === 'dispo' ? 'journée' : am === 'appel' && pm === 'appel' ? 'journée sur appel' : parts.join(', ');
+    return { ...t, am, pm, surAppel: am !== 'dispo' && pm !== 'dispo', moment, assignes: n, restant: Math.max(0, t.max_par_jour - n) };
   });
+}
+
+/** Samedi et dimanche : une fin de semaine sur fds_freq, à compter de la fin de semaine de fds_debut */
+function finDeSemaineOk(t, date) {
+  const wd = L.weekday(date);
+  if ((wd !== 0 && wd !== 6) || t.fds_freq <= 1 || !t.fds_debut) return true;
+  const samedi = (d) => { const w = L.weekday(d); return L.addDays(d, w === 0 ? -1 : 6 - w); };
+  const semaines = Math.round((Date.parse(samedi(date)) - Date.parse(samedi(t.fds_debut))) / (7 * 864e5));
+  return ((semaines % t.fds_freq) + t.fds_freq) % t.fds_freq === 0;
 }
 
 function capaciteJour(db, date) {
@@ -100,4 +118,4 @@ function depuisVariante(v) {
   return TYPES.includes(type) && DUREES.includes(duree) ? { type, duree } : null;
 }
 
-module.exports = { MOMENTS, TYPES, DUREES, init, therapeutes, ajouter, duJour, dispo, capaciteJour, assigner, annuler, suivreReservation, depuisVariante };
+module.exports = { finDeSemaineOk, MOMENTS, TYPES, DUREES, init, therapeutes, ajouter, duJour, dispo, capaciteJour, assigner, annuler, suivreReservation, depuisVariante };

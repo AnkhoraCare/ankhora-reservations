@@ -580,11 +580,12 @@ function createApp(db) {
         <tr class="nouv-esp"><td><input name="esp_nouveau_0" placeholder="Nom du nouvel espace"></td><td></td></tr></table>
         <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-esp')">+ Ajouter un espace</button>
         <script>function ajouterLigne(b,c){var t=b.previousElementSibling;if(t.tagName!=='TABLE')t=t.querySelector('table');var l=t.querySelectorAll('tr.'+c),d=l[l.length-1],n=d.cloneNode(true),k=l.length;
-          n.querySelectorAll('input').forEach(function(i){i.name=i.name.replace(/_\\d+(?=(_|$))/,'_'+k);if(i.type==='checkbox')i.checked=false;else if(i.type==='number')i.value=4;else i.value='';});
+          n.querySelectorAll('input,select').forEach(function(i){i.name=i.name.replace(/_\\d+(?=(_|$))/,'_'+k);if(i.type==='checkbox')i.checked=false;else if(i.type==='number')i.value=4;else if(i.tagName==='SELECT')i.selectedIndex=0;else i.value='';});
           d.parentNode.insertBefore(n,d.nextSibling);n.querySelector('input').focus();}</script>
-        <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Cochez les demi-journées où chacune est disponible (AM = avant-midi, PM = après-midi) et son maximum de soins par jour.</p>
-        <div style="overflow-x:auto"><table class="dispo"><tr><th>Nom</th>${L.JOURS.map((j) => `<th style="text-align:center">${j.slice(0, 3)}<br><span class="muted">AM · PM</span></th>`).join('')}<th>Max / jour</th><th>Active</th></tr>
-        ${S.therapeutes(db, true).map((t) => `<tr><td><input name="th_nom${t.id}" value="${esc(t.nom)}"></td>${L.JOURS.map((_, i) => `<td style="white-space:nowrap;text-align:center">${S.MOMENTS.map((m) => `<input type="checkbox" title="${L.JOURS[i]} ${m.toUpperCase()}" name="th_c${t.id}_${i}_${m}" value="1" ${t.creneaux.includes(i + m) ? 'checked' : ''}>`).join(' ')}</td>`).join('')}
+        <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Pour chaque jour : AM (avant-midi) en haut, PM (après-midi) en bas. « Oui » = disponible ; « Appel » = sur appel (elle ne se déplace que si on l'appelle). Fins de semaine : « 1 sur 2 » ou « 1 sur 3 » à compter de la date indiquée (sa première fin de semaine de travail).</p>
+        <div style="overflow-x:auto"><table class="dispo"><tr><th>Nom</th><th></th>${L.JOURS.map((j) => `<th style="text-align:center">${j.slice(0, 3)}</th>`).join('')}<th>Fins de semaine</th><th>Max / jour</th><th>Active</th></tr>
+        ${S.therapeutes(db, true).map((t) => `<tr><td><input name="th_nom${t.id}" value="${esc(t.nom)}"></td><td class="muted" style="font-size:12px;line-height:2.4">AM<br>PM</td>${L.JOURS.map((_, i) => `<td style="text-align:center">${S.MOMENTS.map((m) => choixCreneau(`th_c${t.id}_${i}_${m}`, t.creneaux.includes(i + m) ? '1' : t.appel.includes(i + m) ? 'a' : '', `${L.JOURS[i]} ${m.toUpperCase()}`)).join('<br>')}</td>`).join('')}
+          <td>${choixFds(`th_freq${t.id}`, `th_fdeb${t.id}`, t.fds_freq, t.fds_debut)}</td>
           <td><input type="number" min="1" max="12" name="th_max${t.id}" value="${t.max_par_jour}" style="width:70px"></td><td><input type="checkbox" name="th_actif${t.id}" value="1" ${t.actif ? 'checked' : ''}></td></tr>`).join('')}
         ${ligneNouvelleTherapeute(0)}</table></div>
         <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-th')">+ Ajouter une thérapeute</button>
@@ -600,15 +601,22 @@ function createApp(db) {
   }
 
   function ligneNouvelleTherapeute(k) {
-    return `<tr class="nouv-th"><td><input name="th_nouveau_${k}" placeholder="Nom de la nouvelle thérapeute"></td>${L.JOURS.map((_, i) => `<td style="white-space:nowrap;text-align:center">${S.MOMENTS.map((m) => `<input type="checkbox" title="${L.JOURS[i]} ${m.toUpperCase()}" name="thn_${k}_${i}${m}" value="1">`).join(' ')}</td>`).join('')}<td><input type="number" min="1" max="12" name="th_maxn_${k}" value="4" style="width:70px"></td><td></td></tr>`;
+    return `<tr class="nouv-th"><td><input name="th_nouveau_${k}" placeholder="Nom de la nouvelle thérapeute"></td><td class="muted" style="font-size:12px;line-height:2.4">AM<br>PM</td>${L.JOURS.map((_, i) => `<td style="text-align:center">${S.MOMENTS.map((m) => choixCreneau(`thn_${k}_${i}${m}`, '', `${L.JOURS[i]} ${m.toUpperCase()}`)).join('<br>')}</td>`).join('')}<td>${choixFds(`th_freqn_${k}`, `th_fdebn_${k}`, 1, '')}</td><td><input type="number" min="1" max="12" name="th_maxn_${k}" value="4" style="width:70px"></td><td></td></tr>`;
+  }
+  function choixCreneau(nom, val, titre) {
+    return `<select name="${nom}" title="${esc(titre)}" style="width:auto;padding:2px 4px;margin:2px 0;font-size:12px">${[['', '—'], ['1', 'Oui'], ['a', 'Appel']].map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  }
+  function choixFds(nomF, nomD, freq, debut) {
+    return `<select name="${nomF}" style="width:auto;font-size:12px">${[[1, 'Toutes'], [2, '1 sur 2'], [3, '1 sur 3'], [4, '1 sur 4']].map(([v, t]) => `<option value="${v}" ${v === freq ? 'selected' : ''}>${t}</option>`).join('')}</select><br><input type="date" name="${nomD}" value="${esc(debut || '')}" title="Première fin de semaine de travail" style="width:auto;font-size:12px">`;
   }
 
   // Cases AM/PM du formulaire → { creneaux: ["2am", ...], jours: [2, ...] }
   function creneauxForm(coche) {
-    const creneaux = [];
-    for (let i = 0; i < 7; i++) for (const m of S.MOMENTS) if (coche(i, m)) creneaux.push(i + m);
-    return { creneaux, jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => creneaux.includes(i + 'am') || creneaux.includes(i + 'pm')) };
+    const creneaux = [], appel = [];
+    for (let i = 0; i < 7; i++) for (const m of S.MOMENTS) { const v = coche(i, m); if (v === 'a') appel.push(i + m); else if (v) creneaux.push(i + m); }
+    return { creneaux, appel, jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => [...creneaux, ...appel].some((c) => c === i + 'am' || c === i + 'pm')) };
   }
+  const fdsForm = (freq, debut) => ({ freq: Math.min(8, Math.max(1, Number(freq) || 1)), debut: /^\d{4}-\d{2}-\d{2}$/.test(debut || '') ? debut : null });
 
   function saveReglages(f) {
     const int = (v, d) => (Number.isFinite(Number(v)) && v !== '' ? Math.round(Number(v)) : d);
@@ -627,18 +635,20 @@ function createApp(db) {
     for (const t of S.therapeutes(db, true)) {
       if (f['th_nom' + t.id] === undefined) continue;
       const cr = creneauxForm((i, m) => f[`th_c${t.id}_${i}_${m}`] || f[`th_j${t.id}_${i}`]);
-      db.prepare('UPDATE therapeutes SET nom = ?, jours = ?, creneaux = ?, max_par_jour = ?, actif = ? WHERE id = ?').run(
-        (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify(cr.jours), JSON.stringify(cr.creneaux),
+      const fd = f['th_freq' + t.id] === undefined ? { freq: t.fds_freq, debut: t.fds_debut } : fdsForm(f['th_freq' + t.id], f['th_fdeb' + t.id]);
+      db.prepare('UPDATE therapeutes SET nom = ?, jours = ?, creneaux = ?, appel = ?, fds_freq = ?, fds_debut = ?, max_par_jour = ?, actif = ? WHERE id = ?').run(
+        (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), fd.freq, fd.debut,
         int(f['th_max' + t.id], t.max_par_jour), f['th_actif' + t.id] ? 1 : 0, t.id);
     }
     // Nouvelles thérapeutes : autant de lignes que voulu (th_nouveau_0, _1, …) ; th_nouveau = ancienne forme
     const nouvelles = [];
     if ((f.th_nouveau || '').trim()) nouvelles.push({ nom: f.th_nouveau, coche: (i, m) => f[`th_cn_${i}_${m}`] || f['th_jn_' + i], max: f.th_maxn });
-    for (let k = 0; k < 50; k++) if ((f['th_nouveau_' + k] || '').trim()) nouvelles.push({ nom: f['th_nouveau_' + k], coche: (i, m) => f[`thn_${k}_${i}${m}`], max: f['th_maxn_' + k] });
+    for (let k = 0; k < 50; k++) if ((f['th_nouveau_' + k] || '').trim()) nouvelles.push({ nom: f['th_nouveau_' + k], coche: (i, m) => f[`thn_${k}_${i}${m}`], max: f['th_maxn_' + k], fd: fdsForm(f['th_freqn_' + k], f['th_fdebn_' + k]) });
     for (const n of nouvelles) {
       const cr = creneauxForm(n.coche);
-      db.prepare('INSERT INTO therapeutes (nom, jours, creneaux, max_par_jour) VALUES (?, ?, ?, ?)').run(
-        n.nom.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), int(n.max, 4));
+      const fd = n.fd || { freq: 1, debut: null };
+      db.prepare('INSERT INTO therapeutes (nom, jours, creneaux, appel, fds_freq, fds_debut, max_par_jour) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        n.nom.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), fd.freq, fd.debut, int(n.max, 4));
     }
     for (const k of ['esp_nouveau', ...Array.from({ length: 50 }, (_, i) => 'esp_nouveau_' + i)])
       if ((f[k] || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f[k].trim());
