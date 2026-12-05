@@ -440,10 +440,23 @@ function createApp(db) {
   function blocSoins(date) {
     const soins = S.duJour(db, date);
     const dispo = S.dispo(db, date);
-    if (!soins.length && !dispo.length) return '';
+    const th = S.therapeutes(db);
+    const clients = [...new Set(L.journee(db, date).rows.map((r) => r.nom))];
     return `<div class="card"><p class="lbl">Soins du jour · <a href="/equipe/soins?du=${date}">gérer</a></p>
       ${soins.map((so) => `<span class="pill ${so.therapeute ? '' : 'pill--e'}">${esc(so.heure || '')} ${esc(so.type)} ${so.duree} min · ${esc(so.client)} · ${esc(so.therapeute || 'à assigner')}</span>`).join(' ') || '<span class="muted">Aucun soin.</span>'}
-      ${dispo.length ? `<p class="muted" style="margin-top:8px">Thérapeutes : ${dispo.map((t) => `${esc(t.nom)} (${t.moment}) ${t.assignes}/${t.max_par_jour}`).join(' · ')}</p>` : ''}</div>`;
+      ${dispo.length ? `<p class="muted" style="margin-top:8px">Thérapeutes : ${dispo.map((t) => `${esc(t.nom)} (${t.moment}) ${t.assignes}/${t.max_par_jour}`).join(' · ')}</p>` : ''}
+      <details style="margin-top:12px" id="ajout-soin"><summary class="btn btn--sm" style="display:inline-block;cursor:pointer">+ Ajouter un soin vendu sur place</summary>
+      <form method="post" action="/equipe/soins/ajouter" style="margin-top:10px"><input type="hidden" name="date" value="${date}"><input type="hidden" name="retour" value="journee">
+        <div class="row2">
+          <div><label>Soin</label><select name="type">${S.TYPES.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div>
+          <div><label>Durée</label><select name="duree">${S.DUREES.map((d) => `<option value="${d}">${d} min</option>`).join('')}</select></div>
+          <div><label>Client</label><input name="client" list="clients-${date}" required placeholder="Nom du client"><datalist id="clients-${date}">${clients.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>
+          <div><label>Thérapeute qui l'a fait</label><select name="therapeute"><option value="">À assigner</option>${th.map((t) => `<option value="${t.id}">${esc(t.nom)}</option>`).join('')}</select></div>
+          <div><label>Numéro de commande (facultatif)</label><input name="commande" placeholder="#AK1003"></div>
+          <div><label>Heure (facultatif)</label><input name="heure" placeholder="13h00"></div>
+        </div>
+        <button class="btn">Ajouter ce soin</button> <span class="muted">Un soin par envoi : pour 2 soins, ajoutez-les l'un après l'autre.</span>
+      </form></details></div>`;
   }
 
   function pageSoins(du, jours, msg) {
@@ -579,15 +592,14 @@ function createApp(db) {
         ${esp.map((e) => `<tr><td><input name="esp_nom${e.id}" value="${esc(e.nom)}"></td><td><input type="checkbox" name="esp_actif${e.id}" value="1" ${e.actif ? 'checked' : ''}></td></tr>`).join('')}
         <tr class="nouv-esp"><td><input name="esp_nouveau_0" placeholder="Nom du nouvel espace"></td><td></td></tr></table>
         <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-esp')">+ Ajouter un espace</button>
-        <script>function ajouterLigne(b,c){var t=b.previousElementSibling;if(t.tagName!=='TABLE')t=t.querySelector('table');var l=t.querySelectorAll('tr.'+c),d=l[l.length-1],n=d.cloneNode(true),k=l.length;
+        <script>function ajouterLigne(b,c){var t=b.previousElementSibling;var l=t.querySelectorAll('.'+c),d=l[l.length-1],n=d.cloneNode(true),k=l.length;
           n.querySelectorAll('input,select').forEach(function(i){i.name=i.name.replace(/_\\d+(?=(_|$))/,'_'+k);if(i.type==='checkbox')i.checked=false;else if(i.type==='number')i.value=4;else if(i.tagName==='SELECT')i.selectedIndex=0;else i.value='';});
-          d.parentNode.insertBefore(n,d.nextSibling);n.querySelector('input').focus();}</script>
+          d.parentNode.insertBefore(n,d.nextSibling);var f=n.querySelector('input');f.focus();}</script>
         <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Pour chaque jour : AM (avant-midi) en haut, PM (après-midi) en bas. « Oui » = disponible ; « Appel » = sur appel (elle ne se déplace que si on l'appelle). Fins de semaine : « 1 sur 2 » ou « 1 sur 3 » à compter de la date indiquée (sa première fin de semaine de travail).</p>
-        <div style="overflow-x:auto"><table class="dispo"><tr><th>Nom</th><th></th>${L.JOURS.map((j) => `<th style="text-align:center">${j.slice(0, 3)}</th>`).join('')}<th>Fins de semaine</th><th>Max / jour</th><th>Active</th></tr>
-        ${S.therapeutes(db, true).map((t) => `<tr><td><input name="th_nom${t.id}" value="${esc(t.nom)}"></td><td class="muted" style="font-size:12px;line-height:2.4">AM<br>PM</td>${L.JOURS.map((_, i) => `<td style="text-align:center">${S.MOMENTS.map((m) => choixCreneau(`th_c${t.id}_${i}_${m}`, t.creneaux.includes(i + m) ? '1' : t.appel.includes(i + m) ? 'a' : '', `${L.JOURS[i]} ${m.toUpperCase()}`)).join('<br>')}</td>`).join('')}
-          <td>${choixFds(`th_freq${t.id}`, `th_fdeb${t.id}`, t.fds_freq, t.fds_debut)}</td>
-          <td><input type="number" min="1" max="12" name="th_max${t.id}" value="${t.max_par_jour}" style="width:70px"></td><td><input type="checkbox" name="th_actif${t.id}" value="1" ${t.actif ? 'checked' : ''}></td></tr>`).join('')}
-        ${ligneNouvelleTherapeute(0)}</table></div>
+        <div class="therapeutes">${S.therapeutes(db, true).map((t) => carteTherapeute({
+          nom: `th_nom${t.id}`, valeurNom: t.nom, creneau: (i, m) => `th_c${t.id}_${i}_${m}`, val: (i, m) => (t.creneaux.includes(i + m) ? '1' : t.appel.includes(i + m) ? 'a' : ''),
+          freq: `th_freq${t.id}`, deb: `th_fdeb${t.id}`, vFreq: t.fds_freq, vDeb: t.fds_debut, max: `th_max${t.id}`, vMax: t.max_par_jour, actif: `th_actif${t.id}`, vActif: t.actif })).join('')}
+        ${ligneNouvelleTherapeute(0)}</div>
         <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-th')">+ Ajouter une thérapeute</button>
         <h2 style="margin-top:24px">Menu</h2><p class="muted">Un choix par ligne.</p>
         <div class="row2">${R.MOMENTS.map((m) => `<div><label>${m.nom}</label><textarea name="menu_${m.k}" rows="6">${esc((s.menu[m.k] || []).join('\n'))}</textarea></div>`).join('')}</div>
@@ -601,13 +613,27 @@ function createApp(db) {
   }
 
   function ligneNouvelleTherapeute(k) {
-    return `<tr class="nouv-th"><td><input name="th_nouveau_${k}" placeholder="Nom de la nouvelle thérapeute"></td><td class="muted" style="font-size:12px;line-height:2.4">AM<br>PM</td>${L.JOURS.map((_, i) => `<td style="text-align:center">${S.MOMENTS.map((m) => choixCreneau(`thn_${k}_${i}${m}`, '', `${L.JOURS[i]} ${m.toUpperCase()}`)).join('<br>')}</td>`).join('')}<td>${choixFds(`th_freqn_${k}`, `th_fdebn_${k}`, 1, '')}</td><td><input type="number" min="1" max="12" name="th_maxn_${k}" value="4" style="width:70px"></td><td></td></tr>`;
+    return carteTherapeute({ cls: 'nouv-th', nom: `th_nouveau_${k}`, valeurNom: '', placeholder: 'Nom de la nouvelle thérapeute', creneau: (i, m) => `thn_${k}_${i}${m}`, val: () => '',
+      freq: `th_freqn_${k}`, deb: `th_fdebn_${k}`, vFreq: 1, vDeb: '', max: `th_maxn_${k}`, vMax: 4 });
+  }
+  // Une carte par thérapeute : nom en grand, puis chaque jour avec AM en haut et PM en bas
+  function carteTherapeute(c) {
+    return `<div class="card th-carte ${c.cls || ''}" style="margin-bottom:14px">
+      <label style="margin-top:0">Nom</label><input name="${c.nom}" value="${esc(c.valeurNom)}" ${c.placeholder ? `placeholder="${esc(c.placeholder)}"` : ''} style="font-size:18px">
+      <div class="th-jours">${L.JOURS.map((j, i) => `<div class="th-jour"><b>${j.slice(0, 3)}</b>
+        <span class="th-m">AM</span>${choixCreneau(c.creneau(i, 'am'), c.val(i, 'am'), `${j} avant-midi`)}
+        <span class="th-m">PM</span>${choixCreneau(c.creneau(i, 'pm'), c.val(i, 'pm'), `${j} après-midi`)}</div>`).join('')}</div>
+      <div class="th-bas">
+        <div><label>Fins de semaine</label>${choixFds(c.freq, c.deb, c.vFreq, c.vDeb)}</div>
+        <div><label>Maximum de soins par jour</label><input type="number" min="1" max="12" name="${c.max}" value="${c.vMax}" style="width:100px"></div>
+        ${c.actif ? `<div><label><input type="checkbox" name="${c.actif}" value="1" ${c.vActif ? 'checked' : ''}>Active</label></div>` : ''}
+      </div></div>`;
   }
   function choixCreneau(nom, val, titre) {
-    return `<select name="${nom}" title="${esc(titre)}" style="width:auto;padding:2px 4px;margin:2px 0;font-size:12px">${[['', '—'], ['1', 'Oui'], ['a', 'Appel']].map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    return `<select name="${nom}" title="${esc(titre)}" class="th-sel">${[['', '—'], ['1', 'Oui'], ['a', 'Appel']].map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
   }
   function choixFds(nomF, nomD, freq, debut) {
-    return `<select name="${nomF}" style="width:auto;font-size:12px">${[[1, 'Toutes'], [2, '1 sur 2'], [3, '1 sur 3'], [4, '1 sur 4']].map(([v, t]) => `<option value="${v}" ${v === freq ? 'selected' : ''}>${t}</option>`).join('')}</select><br><input type="date" name="${nomD}" value="${esc(debut || '')}" title="Première fin de semaine de travail" style="width:auto;font-size:12px">`;
+    return `<select name="${nomF}" style="width:auto">${[[1, 'Toutes'], [2, '1 sur 2'], [3, '1 sur 3'], [4, '1 sur 4']].map(([v, t]) => `<option value="${v}" ${v === freq ? 'selected' : ''}>${t}</option>`).join('')}</select> <span class="muted">à compter du</span> <input type="date" name="${nomD}" value="${esc(debut || '')}" title="Première fin de semaine de travail" style="width:auto">`;
   }
 
   // Cases AM/PM du formulaire → { creneaux: ["2am", ...], jours: [2, ...] }
@@ -1002,6 +1028,7 @@ function createApp(db) {
           const f = await body(req);
           if (/^\d{4}-\d{2}-\d{2}$/.test(f.date || '') && (f.client || '').trim() && S.TYPES.includes(f.type))
             S.ajouter(db, { date: f.date, heure: (f.heure || '').slice(0, 10), type: f.type, duree: f.duree, client: f.client.trim(), therapeute_id: Number(f.therapeute) || null, commande: (f.commande || '').toUpperCase(), note: f.note });
+          if (f.retour === 'journee') return redirect(res, `/equipe?date=${encodeURIComponent(f.date || '')}&ok=${encodeURIComponent('Soin ajouté. Pour un autre soin, cliquez de nouveau sur « + Ajouter un soin vendu sur place ».')}#ajout-soin`);
           return redirect(res, `/equipe/soins?du=${encodeURIComponent(f.date || f.du || '')}&ok=${encodeURIComponent('Soin ajouté.')}`);
         }
         if (p === '/equipe/soins/assigner' && req.method === 'POST') {

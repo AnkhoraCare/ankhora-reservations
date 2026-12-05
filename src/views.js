@@ -70,6 +70,12 @@ th{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--st);
 .strip a{flex:0 0 auto;min-width:78px;background:#fff;border:1px solid var(--l);padding:8px;text-decoration:none;font-size:13px;text-align:center}
 .strip a.cur{background:var(--c);color:#fff;border-color:var(--c)}
 .strip a.warn{border-color:var(--e)}
+.th-jours{display:grid;grid-template-columns:repeat(7,minmax(84px,1fr));gap:8px;margin-top:14px;overflow-x:auto}
+.th-jour{display:flex;flex-direction:column;gap:4px;text-align:center;font-size:15px}
+.th-m{font-size:13px;color:#777;margin-top:4px}
+.th-sel{padding:8px 6px;font-size:15px}
+.th-bas{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-end;margin-top:12px}
+@media (max-width:700px){.th-jours{grid-template-columns:repeat(4,minmax(70px,1fr))}}
 .strip a.debut{border-left:3px solid var(--c)}
 .strip .mois{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}

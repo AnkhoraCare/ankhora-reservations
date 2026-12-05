@@ -261,6 +261,11 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(db2.prepare('SELECT therapeute_id FROM soins WHERE id = ?').get(sid).therapeute_id, julie);
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
   assert.ok(html.includes('Soins du jour'));
+  // Ajouter un soin directement depuis la journée
+  assert.ok(html.includes('+ Ajouter un soin vendu sur place'));
+  r = await post('/equipe/soins/ajouter', { date: m[1], retour: 'journee', type: 'Crânio-sensoriel', duree: '45', client: 'Sur place Test', therapeute: String(julie), commande: '#ak1003' }, { cookie });
+  assert.strictEqual(r.status, 303); assert.ok(r.headers.get('location').startsWith(`/equipe?date=${m[1]}`));
+  assert.strictEqual(db2.prepare("SELECT therapeute_id FROM soins WHERE client = 'Sur place Test'").get().therapeute_id, julie);
   // Tableau de gestion : 6 mois à faire défiler
   html = await (await fetch(`${base}/equipe?date=${L.today()}`, { headers: { cookie } })).text();
   assert.ok(html.includes(`/equipe?date=${L.addDays(L.today(), 180)}`), 'bande de 6 mois');
