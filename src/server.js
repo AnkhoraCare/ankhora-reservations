@@ -218,6 +218,7 @@ function createApp(db) {
           ${x.soins.map((so) => `<li class="e">${esc(`${so.type} · ${so.duree} min`)}</li>`).join('')}
         </ul>
         ${x.faites.map((d) => `<p class="ok">Réservé : <b>${esc(L.longDate(d))}</b></p>`).join('')}
+        ${x.reste > 0 && x.l.echeance ? `<p class="muted">À vivre au plus tard le ${esc(L.longDate(x.l.echeance))}</p>` : ''}
         ${x.reste > 0 ? `<a class="btn" href="/reserver/date?t=${t}&l=${x.i}">Choisir ma date${x.reste > 1 ? ` (${x.reste} à réserver)` : ''}</a>` : ''}
       </div></div>`).join('');
     const prenom = esc(cmd.nom.split(' ')[0]);
@@ -245,6 +246,7 @@ function createApp(db) {
       const cells = Array(pad).fill('<div></div>').concat(m.days.map((d) => {
         const n = Number(d.date.slice(8));
         if (!d.ouvert) return `<div class="day off">${n}</div>`;
+        if (x.l.echeance && d.date > x.l.echeance) return `<div class="day off">${n}</div>`;
         if (!d.ok) return `<div class="day full">${n}<small>complet</small></div>`;
         const peu = x.p.compte_place && d.restant <= 5;
         return `<button class="day" name="date" value="${d.date}" aria-label="${esc(L.longDate(d.date))}">${n}<small class="${peu ? 'peu' : ''}">${peu ? `reste ${d.restant} place${d.restant > 1 ? 's' : ''}` : 'disponible'}</small></button>`;
@@ -255,6 +257,7 @@ function createApp(db) {
     const sous = [x.etat, x.espace ? 'Soin nocturne · ' + x.espace : null].filter(Boolean).map(esc).join(' · ');
     return page('Choisir ma date', `
       <p class="muted">Touchez une journée disponible. Les journées grisées sont fermées ou complètes.</p>
+      ${x.l.echeance ? `<p>Votre parcours se réserve pour une visite au plus tard le <b>${esc(L.longDate(x.l.echeance))}</b>.</p>` : ''}
       ${x.p.nuit || x.nuit ? `<p>Votre soin nocturne d’intégration commence le soir du jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
@@ -625,6 +628,7 @@ function createApp(db) {
         const etat = x.etat || (ETATS_CLIENT.includes(f.etat) ? f.etat : null);
         if (x.aChoisir && !etat) return send(res, 400, pageDate(f.t, x, 'Choisissez l’état dans lequel vous voulez repartir.'));
         if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.', etat));
+        if (x.l.echeance && f.date > x.l.echeance) return send(res, 400, pageDate(f.t, x, `Choisissez une date au plus tard le ${L.longDate(x.l.echeance)}.`, etat));
         const choix = momentsInclus(x).filter((m) => m !== 'dejeuner');
         if (choix.length && !f.repas_ok) {
           const v = L.verifier(db, f.date, x.p.handle, { espaceNom: x.espace, nuit: x.nuit });
@@ -664,6 +668,19 @@ function createApp(db) {
         }
         if (p === '/equipe/achats') {
           return send(res, 200, pageAchats((url.searchParams.get('q') || '').trim(), url.searchParams.get('etape') || '', url.searchParams.get('source') || '', url.searchParams.get('ok')));
+        }
+        if (p === '/equipe/achats/export') {
+          // Destinataires d'un envoi : achats actifs, encore à réserver, avec courriel (filtre facultatif par échéance)
+          const ech = url.searchParams.get('echeance') || '';
+          const base = process.env.BASE_URL || 'https://reservations.ankhora.care';
+          const rows = AC.lister(db, {}).rows.filter((r) => r.etape === 'a_reserver' && r.courriel && r.produit !== 'carte-cadeau' && (!ech || r.echeance === ech));
+          const out = rows.map((r) => ({
+            id: r.id, numero: r.numero, nom: r.nom, courriel: r.courriel, telephone: r.telephone, libelle: r.libelle,
+            reste: r.reste, echeance: r.echeance,
+            lien: `${base}/r?c=${encodeURIComponent(r.numero)}&a=${r.id}&s=${signatureLien(r.numero)}`,
+          }));
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify(out));
         }
         if (p === '/equipe/achats/modifier' && req.method === 'POST') {
           const f = await body(req);

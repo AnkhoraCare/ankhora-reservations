@@ -82,7 +82,7 @@ function trouver(db, num, ident, sansIdent, { achatId = null } = {}) {
     name: n, source: 'achats', email: (rows.find((r) => r.courriel) || {}).courriel || '', nom: r0.nom || 'Client', telephone: (rows.find((r) => r.telephone) || {}).telephone || '',
     statusPageUrl: '', echu: rows.length > 0 && !valides.length,
     credit: rows.filter((r) => !valides.includes(r) && r.statut !== 'annule').reduce((t, r) => t + (r.montant || 0), 0),
-    lignes: valides.map((r) => ({ id: r.ligne_id, handle: r.handle || r.produit, titre: r.libelle || 'Parcours', variante: r.variante || r.etat || 'Default Title', quantite: Math.max(0, r.quantite - r.utilise) })),
+    lignes: valides.map((r) => ({ id: r.ligne_id, handle: r.handle || r.produit, titre: r.libelle || 'Parcours', variante: r.variante || r.etat || 'Default Title', quantite: Math.max(0, r.quantite - r.utilise), echeance: r.echeance || null })),
   };
 }
 
