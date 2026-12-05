@@ -237,6 +237,9 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(db2.prepare('SELECT therapeute_id FROM soins WHERE id = ?').get(sid).therapeute_id, julie);
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();
   assert.ok(html.includes('Soins du jour'));
+  // Tableau de gestion : 6 mois à faire défiler
+  html = await (await fetch(`${base}/equipe?date=${L.today()}`, { headers: { cookie } })).text();
+  assert.ok(html.includes(`/equipe?date=${L.addDays(L.today(), 180)}`), 'bande de 6 mois');
   r = await post('/equipe/jour', { date: m[1], bloque: '1', note: 'Formation massage' }, { cookie });
   assert.strictEqual(r.status, 303);
   html = await (await fetch(`${base}/equipe?date=${m[1]}`, { headers: { cookie } })).text();

@@ -376,11 +376,14 @@ function createApp(db) {
   function pageJournee(date, msg, err) {
     const j = L.journee(db, date);
     const s = settings(db);
-    const strip = Array.from({ length: 21 }, (_, i) => L.addDays(L.today(), i)).map((d) => {
+    // 6 mois de journées à faire défiler sur le côté (au moins jusqu'à la date choisie)
+    const nbJours = Math.max(184, s.horizon_jours + 1, Math.round((Date.parse(date) - Date.parse(L.today())) / 864e5) + 8);
+    const strip = Array.from({ length: nbJours }, (_, i) => L.addDays(L.today(), i)).map((d) => {
       const n = L.occupation(db, d);
       const bloque = L.jour(db, d).bloque;
       const ouvert = s.jours_ouverts.includes(L.weekday(d)) && !bloque;
-      return `<a href="/equipe?date=${d}" class="${d === date ? 'cur' : ''} ${n > s.places_par_jour ? 'warn' : ''}">${L.JOURS[L.weekday(d)].slice(0, 3)} ${Number(d.slice(8))}<br>${ouvert ? `${n}/${s.places_par_jour}` : bloque ? 'bloqué' : 'fermé'}${n && !ouvert ? ` · ${n}` : ''}</a>`;
+      const mois = d.endsWith('-01') || d === L.today() ? `<span class="mois">${esc(L.longDate(d).split(' ').slice(2, 3).join(''))}</span>` : '';
+      return `<a href="/equipe?date=${d}" class="${d === date ? 'cur' : ''} ${n > s.places_par_jour ? 'warn' : ''} ${d.endsWith('-01') ? 'debut' : ''}">${mois}${L.JOURS[L.weekday(d)].slice(0, 3)} ${Number(d.slice(8))}<br>${ouvert ? `${n}/${s.places_par_jour}` : bloque ? 'bloqué' : 'fermé'}${n && !ouvert ? ` · ${n}` : ''}</a>`;
     }).join('');
     const enc = j.encadrement;
     const rows = j.rows.map((r) => `<tr>
@@ -394,7 +397,8 @@ function createApp(db) {
     return page('Journée', `
       <p class="lbl">Tableau de gestion</p><h1>${esc(L.longDate(date))}</h1>
       ${msg ? `<p class="ok">${esc(msg)}</p>` : ''}${err ? `<p class="err">${esc(err)}</p>` : ''}
-      <div class="strip">${strip}</div>
+      <div class="strip" id="strip">${strip}</div>
+      <script>(function(){var s=document.getElementById('strip'),c=s&&s.querySelector('.cur');if(c)s.scrollLeft=c.offsetLeft-s.offsetLeft-40;})();</script>
       <form method="post" action="/equipe/jour" class="card" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
         <input type="hidden" name="date" value="${date}">
         <div style="flex:1;min-width:220px"><label style="margin-top:0">Note du jour</label><input name="note" value="${esc(j.jour.note || '')}" placeholder="Ex. : formation, marché de Noël 15h"></div>

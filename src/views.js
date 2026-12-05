@@ -70,6 +70,8 @@ th{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--st);
 .strip a{flex:0 0 auto;min-width:78px;background:#fff;border:1px solid var(--l);padding:8px;text-decoration:none;font-size:13px;text-align:center}
 .strip a.cur{background:var(--c);color:#fff;border-color:var(--c)}
 .strip a.warn{border-color:var(--e)}
+.strip a.debut{border-left:3px solid var(--c)}
+.strip .mois{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 @media (max-width:640px){.row2{grid-template-columns:1fr}.wrap{padding:24px 16px 48px}.day{min-height:48px;padding:4px;font-size:13px}th,td{padding:8px}}
 `;
