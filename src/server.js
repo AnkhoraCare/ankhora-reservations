@@ -214,7 +214,7 @@ function createApp(db) {
   function repasPour(x) {
     const nuit = Boolean(x.p.nuit || x.nuit);
     if (String(x.p.handle).startsWith('ancien-')) {
-      if (REPAS_EN_SUS.test(plat(`${x.l.titre} ${x.p.nom}`))) return { inclus: [], sus: nuit ? ['diner', 'souper'] : ['diner'] };
+      if (REPAS_EN_SUS.test(plat(`${x.l.titre} ${x.p.nom}`))) return { inclus: [], sus: ['diner', 'souper'], nuit };
       return { inclus: nuit ? ['diner', 'souper', 'dejeuner'] : ['diner'], sus: [] };
     }
     return { inclus: momentsInclus(x), sus: [] };
@@ -233,9 +233,10 @@ function createApp(db) {
   function extrasDepuis(x, f, date) {
     const menu = R.menu(db); const rp = repasPour(x); const pr = prixRepas();
     const out = { repas: [], soin: null, nuit: null, lignes: [], total: 0 };
+    const restePourLaNuit = Boolean(x.p.nuit || x.nuit || (f.nuit_ajout && NUITS_PRIX[f.nuit_ajout]));
     for (const m of rp.sus) {
       const c = f[`sus_${m}`];
-      if (!c) continue;
+      if (!c || (m === 'souper' && !restePourLaNuit)) continue;
       if (!(menu[m] || []).includes(c)) return null;
       out.repas.push({ moment: m, choix: c }); out.lignes.push(`${nomMoment(m)} (${c}) ${argent(pr[m])}`); out.total += pr[m];
     }
@@ -319,7 +320,7 @@ function createApp(db) {
     const menu = R.menu(db); const rp = repasPour(x); const pr = prixRepas();
     const sel = (name, m, aucun) => `<select name="${name}"${aucun ? '' : ' required'}><option value="">${aucun || 'Choisissez…'}</option>${(menu[m] || []).map((c) => `<option${f[name] === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
     const inclus = rp.inclus.filter((m) => m !== 'dejeuner').map((m) => `<label>${nomMoment(m)}</label>${sel(`repas_${m}_0`, m)}`).join('');
-    const sus = rp.sus.map((m) => `<label>${nomMoment(m)} · ${argent(pr[m])}</label>${sel(`sus_${m}`, m, 'Non merci')}`).join('');
+    const sus = rp.sus.map((m) => `<label>${nomMoment(m)} · ${argent(pr[m])}${m === 'souper' && !rp.nuit ? ' <span class="muted">(si vous ajoutez un soin nocturne)</span>' : ''}</label>${sel(`sus_${m}`, m, 'Non merci')}`).join('');
     const radio = (name, val, txt, checked) => `<label class="cl-etat"><input type="radio" name="${name}" value="${esc(val)}"${checked ? ' checked' : ''}> ${txt}</label>`;
     const soins = SOINS_OFFRE.map((so) => `<div style="margin-top:14px"><p><b>${esc(so.type)}</b><br><span class="muted">${esc(so.texte)}</span></p>
       <div class="cl-etats">${[45, 90].map((d) => radio('soin', `${so.type}|${d}`, `${d} min · ${argent(so.prix[d])}`, f.soin === `${so.type}|${d}`)).join('')}</div></div>`).join('');
