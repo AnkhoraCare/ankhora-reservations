@@ -209,7 +209,7 @@ function createApp(db) {
   }
 
   // Anciens forfaits : dans les Essentiel, Sensoriel, Détox, Mouvement C'est assez… le repas est en sus ; dans les autres, il est inclus
-  const REPAS_EN_SUS = /essentiel|sensoriel|detox|mouvement|c.?est assez|alta|dodo|nuit|vitalit|recharge|50/;
+  const REPAS_EN_SUS = /essentiel|sensoriel|detox|mouvement|c.?est assez|alta|vip|dodo|nuit|vitalit|recharge|50/;
   const plat = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function repasPour(x) {
     const nuit = Boolean(x.p.nuit || x.nuit);
