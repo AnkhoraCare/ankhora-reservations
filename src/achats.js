@@ -44,16 +44,22 @@ function enregistrer(db, a) {
 }
 
 /** Commande pour la réservation en ligne (même forme que Shopify). Le client prouve qui il est avec son courriel ou son téléphone. */
-function trouver(db, num, ident, sansIdent) {
+function trouver(db, num, ident, sansIdent, { achatId = null } = {}) {
   const n = numero(num);
   if (!n) return null;
-  const rows = db.prepare(`SELECT * FROM achats WHERE numero = ? AND statut <> 'annule' ORDER BY id`).all(n);
+  let rows = db.prepare(`SELECT * FROM achats WHERE numero = ? AND statut <> 'annule' ORDER BY id`).all(n);
   if (!rows.length) return null;
-  if (!sansIdent) {
+  // Un même code peut être partagé par plusieurs personnes (corporatifs, promos) : chacun ne voit que ses propres achats
+  const memePersonne = (a, b) => (a.courriel && a.courriel === b.courriel) || (a.telephone && b.telephone && chiffres(a.telephone).slice(-7) === chiffres(b.telephone).slice(-7)) || (!a.courriel && !a.telephone && a.nom && plat(a.nom) === plat(b.nom));
+  if (achatId) {
+    const ref = rows.find((r) => r.id === Number(achatId));
+    if (!ref) return null;
+    rows = rows.filter((r) => r.id === ref.id || memePersonne(ref, r));
+  } else if (!sansIdent) {
     const id = String(ident || '').trim().toLowerCase();
     const tel = chiffres(id);
-    const ok = rows.some((r) => (r.courriel && id && r.courriel === id) || (tel.length >= 7 && r.telephone && chiffres(r.telephone).endsWith(tel.slice(-7))));
-    if (!ok) return null;
+    rows = rows.filter((r) => (r.courriel && id && r.courriel === id) || (tel.length >= 7 && r.telephone && chiffres(r.telephone).endsWith(tel.slice(-7))));
+    if (!rows.length) return null;
   }
   const auj = L.today();
   const valides = rows.filter((r) => r.statut === 'actif' && !(r.echeance && r.echeance < auj));
@@ -162,8 +168,10 @@ function preparer(db, rows, map, { echeance = null, creer = true, regles = null 
     if (!num) { erreurs.push(`Ligne ${i + 2} : pas de numéro de commande`); return; }
     const nom = [get(r, 'prenom'), get(r, 'nom')].filter(Boolean).join(' ');
     const { produit } = produitPour(db, libelle || 'Ancien forfait', creer);
+    const tout = plat([num, libelle, get(r, 'groupe')].join(' '));
+    const groupe = get(r, 'groupe') || (/(^|[^a-z])ido([^a-z]|$)|idolem/.test(tout) ? 'IDO (Idolem)' : /mouvement|c.est assez|cetace/.test(tout) ? 'Mouvement C’est assez' : null);
     out.push({
-      cle: `ancien:${num}:${slug(libelle) || 'x'}:${slug(nom) || i}`, source: 'ancien', numero: num, groupe: get(r, 'groupe') || null,
+      cle: `ancien:${num}:${slug(libelle) || 'x'}:${slug(nom || get(r, 'courriel') || get(r, 'telephone')) || i}`, source: 'ancien', numero: num, groupe,
       nom, courriel: get(r, 'courriel'), telephone: get(r, 'telephone'), libelle: libelle || 'Ancien forfait', produit, handle: produit,
       etat: get(r, 'etat') || etatPour(libelle), quantite: get(r, 'quantite') || 1, utilise: get(r, 'utilise') || 0, montant: get(r, 'montant'),
       date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: X.dateIso(get(r, 'echeance')) || echeancePour(regles, libelle, get(r, 'groupe'), num) || echeance, note: get(r, 'note') || null,

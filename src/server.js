@@ -72,7 +72,7 @@ function createApp(db) {
   const pillSource = (src) => `<span class="pill">${esc(AC.SOURCES[src] || src)}</span>`;
   function ligneAchat(r, retour) {
     const resv = r.reservations.map((x) => `<a href="/equipe?date=${x.date}">${esc(L.longDate(x.date))}</a>`).join('<br>');
-    const lien = `/r?c=${encodeURIComponent(r.numero)}&s=${signatureLien(r.numero)}`;
+    const lien = `/r?c=${encodeURIComponent(r.numero)}&a=${r.id}&s=${signatureLien(r.numero)}`;
     return `<tr>
       <td><b>${esc(r.numero)}</b><br>${pillSource(r.source)}${r.groupe ? `<br><span class="pill pill--e">${esc(r.groupe)}</span>` : ''}</td>
       <td><b>${esc(r.nom || '—')}</b><br><span class="muted">${esc(r.telephone || '')} ${esc(r.courriel || '')}</span></td>
@@ -567,7 +567,7 @@ function createApp(db) {
         const secret = (u) => { const m = String(u || '').match(/\/orders\/([A-Za-z0-9]+)(?:\/[^?#]*)?\?(?:.*&)?key=([A-Za-z0-9]+)/); return m ? m[1] + ':' + m[2] : ''; };
         const u = secret(url.searchParams.get('u'));
         const sigOk = c && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signatureLien(c)));
-        if (c && sigOk) { const loc = AC.trouver(db, c, null, true); if (loc) return redirect(res, '/reserver/commande?t=' + newToken(loc)); }
+        if (c && sigOk) { const loc = AC.trouver(db, c, null, true, { achatId: url.searchParams.get('a') }); if (loc) return redirect(res, '/reserver/commande?t=' + newToken(loc)); }
         if (!c || (!sigOk && !u) || !shopify.configured()) return send(res, 200, formCommande('Ce lien n’est plus valide. Entrez votre numéro de commande et votre courriel.', { commande: c || '' }));
         let cmd = null;
         try { cmd = await shopify.trouverCommande(c, null, true); } catch (e) { console.error(e); }
