@@ -31,6 +31,9 @@ h1{font-size:clamp(32px,5vw,48px)}h2{font-size:26px}h3{font-size:20px}
 .st--rabais{border-color:#B9A6D6;color:#4E3A73;background:#F4F0FA}.st--expire,.st--annule{color:var(--st);background:#F3EFEA}
 details.gerer summary{cursor:pointer;font-size:13px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;color:var(--c)}
 details.gerer form{margin-top:10px;display:grid;gap:8px;min-width:220px}
+.cl-etats{border:1px solid var(--l);margin:0 0 24px}.cl-etats legend{padding:0 6px}
+.cl-etat{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--s);font-family:'Source Serif 4',Georgia,serif;font-size:19px;color:var(--c);cursor:pointer}
+.cl-etat input{width:20px;height:20px;accent-color:var(--e);margin:0}
 .map{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}.tscroll table{min-width:640px}
 @media (max-width:700px){.cherche{order:3;max-width:none;flex-basis:100%}}

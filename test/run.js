@@ -345,6 +345,22 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(c1[0].numero, 'CL2602'); assert.strictEqual(c1[0].nom, 'Léa Roy'); assert.strictEqual(c1[0].produit, 'ankhora-exploration'); assert.strictEqual(c1[0].variante, 'Clarté mentale');
   r = await post('/reserver', { commande: 'CL2602', courriel: 'lea@x.ca' });
   assert.strictEqual(r.status, 303, 'commande Carbon Living réservable');
+  // Coffret « Je choisirai en réservant » : le client choisit son état
+  await AC.synchroniser(db2, { gql: async () => ({ orders: { pageInfo: { hasNextPage: false }, nodes: [{ name: '#CL2663', email: 'simon@x.ca', phone: null, createdAt: '2026-12-05T10:00:00Z', cancelledAt: null,
+    billingAddress: { firstName: 'Simon', lastName: 'C', phone: '' }, shippingAddress: null,
+    lineItems: { nodes: [{ id: 'gid://shopify/LineItem/9', title: 'Coffret Exploration', variantTitle: 'Offrir un état / Je choisirai en réservant', quantity: 1, vendor: 'Ankhora', originalTotalSet: { shopMoney: { amount: '299.00' } } }] } }] } }) }, 'carbon', '2026-11-01');
+  r = await post('/reserver', { commande: 'CL2663', courriel: 'simon@x.ca' });
+  const ts = new URL(r.headers.get('location'), base).searchParams.get('t');
+  html = await (await fetch(`${base}/reserver/date?t=${ts}&l=0`)).text();
+  assert.ok(html.includes('Comment voulez-vous vous sentir') && html.includes('value="Calme &amp; Régulation"'), 'choix de l’état offert');
+  const ds = html.match(/name="date" value="(\d{4}-\d{2}-\d{2})"/)[1];
+  r = await post('/reserver/confirmer', { t: ts, l: '0', date: ds });
+  assert.strictEqual(r.status, 400, 'état obligatoire');
+  r = await post('/reserver/confirmer', { t: ts, l: '0', date: ds, etat: 'Calme & Régulation' });
+  html = await r.text();
+  if (!html.includes('C’est réservé')) { const m2 = html.match(/name="repas_(\w+)_0"/g) || []; r = await post('/reserver/confirmer', { t: ts, l: '0', date: ds, etat: 'Calme & Régulation', repas_ok: '1', ...Object.fromEntries(m2.map((x) => { const k = x.match(/repas_\w+_0/)[0]; return [k, (html.split(`name="${k}"`)[1].match(/<option>([^<]+)<\/option>/) || [])[1]]; })) }); html = await r.text(); }
+  assert.ok(html.includes('C’est réservé'), 'réservé avec état');
+  assert.strictEqual(db2.prepare("SELECT etat FROM reservations WHERE commande = 'CL2663'").get().etat, 'Calme & Régulation');
 
   srv.close();
   console.log('Tous les tests passent.');

@@ -20,6 +20,9 @@ const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('he
 const STAFF_PASSWORD = process.env.STAFF_PASSWORD || '';
 const PHONE = '450 324-0369';
 
+const ETATS_CLIENT = ['Clarté mentale', 'Recharge & Vitalité', 'Calme & Régulation', 'Ancrage & Équilibre', 'Optimisation & Performance'];
+const PARCOURS_AVEC_ETAT = ['ankhora-decouverte', 'ankhora-exploration', 'ankhora-signature', 'ankhora-immersion', 'parcours-alta-vip'];
+
 function createApp(db) {
   R.init(db);
   S.init(db);
@@ -193,7 +196,7 @@ function createApp(db) {
       const ajoutNuit = n === 0 && nuit && !p.nuit;
       const espace = p.nuit ? parts[1] || null : ajoutNuit && nuit !== 'Le premier libre' ? nuit : null;
       return {
-        i, l, p, etat: seul ? null : parts[0] || null, espace, nuit: Boolean(ajoutNuit), faites, reste: l.quantite - faites.length,
+        i, l, p, etat: seul ? null : ETATS_CLIENT.includes(parts[0]) ? parts[0] : null, aChoisir: !seul && PARCOURS_AVEC_ETAT.includes(p.handle) && !ETATS_CLIENT.includes(parts[0]), espace, nuit: Boolean(ajoutNuit), faites, reste: l.quantite - faites.length,
         soins: seul ? [S.depuisVariante(l.variante)].filter(Boolean) : n === 0 ? soins : [],
       };
     });
@@ -228,7 +231,7 @@ function createApp(db) {
     { hero, etape: confirme ? 4 : 1 });
   }
 
-  function pageDate(t, x, err) {
+  function pageDate(t, x, err, etatChoisi) {
     const cal = L.calendrier(db, x.p.handle, x.espace, x.nuit);
     const months = [];
     for (const d of cal) {
@@ -254,12 +257,16 @@ function createApp(db) {
       <p class="muted">Touchez une journée disponible. Les journées grisées sont fermées ou complètes.</p>
       ${x.p.nuit || x.nuit ? `<p>Votre soin nocturne d’intégration commence le soir du jour choisi. Le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>` : ''}
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
-      <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">${html}</form>
+      <form method="post" action="/reserver/confirmer"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
+      ${x.aChoisir ? `<p class="lbl" id="lbl-etat">1. Comment voulez-vous vous sentir en repartant ?</p><fieldset class="card cl-etats" aria-labelledby="lbl-etat">
+        ${ETATS_CLIENT.map((e, k) => `<label class="cl-etat"><input type="radio" name="etat" value="${esc(e)}" required${etatChoisi === e ? ' checked' : ''}> ${esc(e)}</label>`).join('')}
+        <p class="muted">Votre parcours sera composé pour cet état. Vous hésitez ? Choisissez celui qui vous attire le plus : l’équipe pourra l’ajuster à votre arrivée.</p></fieldset>
+      <p class="lbl">2. Votre date</p>` : ''}${html}</form>
       <p><a href="/reserver/commande?t=${t}">← Retour à mon parcours</a></p>`,
     { hero: { img: photoEtat(x.etat), eyebrow: esc(x.p.nom) + (sous ? ' · ' + sous : ''), title: 'Choisissez votre date', sub: 'Les journées marquées d’un point sont disponibles.' }, etape: 2 });
   }
 
-  function pageRepasClient(t, x, date, err) {
+  function pageRepasClient(t, x, date, err, etat) {
     const menu = R.menu(db);
     const champs = momentsInclus(x).filter((m) => m !== 'dejeuner').map((m) => {
       const nom = R.MOMENTS.find((y) => y.k === m).nom;
@@ -269,7 +276,7 @@ function createApp(db) {
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver/confirmer" class="card"><input type="hidden" name="t" value="${t}"><input type="hidden" name="l" value="${x.i}">
       <p class="lbl">Inclus dans votre parcours</p><h3>Que souhaitez-vous manger ?</h3>
-      <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1">${champs}
+      <input type="hidden" name="date" value="${date}"><input type="hidden" name="repas_ok" value="1">${etat ? `<input type="hidden" name="etat" value="${esc(etat)}">` : ''}${champs}
       ${momentsInclus(x).includes('dejeuner') ? '<p class="muted" style="margin-top:14px">Le petit-déjeuner du lendemain est inclus.</p>' : ''}
       <button class="btn">Confirmer ma réservation</button></form>
       <p><a href="/reserver/date?t=${t}&l=${x.i}">← Changer de date</a></p>`,
@@ -614,21 +621,23 @@ function createApp(db) {
         if (!cmd) return redirect(res, '/reserver');
         const x = lignesReservables(cmd).find((y) => String(y.i) === f.l);
         if (!x || x.reste < 1) return redirect(res, '/reserver/commande?t=' + f.t);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.'));
+        const etat = x.etat || (ETATS_CLIENT.includes(f.etat) ? f.etat : null);
+        if (x.aChoisir && !etat) return send(res, 400, pageDate(f.t, x, 'Choisissez l’état dans lequel vous voulez repartir.'));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return send(res, 400, pageDate(f.t, x, 'Choisissez une date.', etat));
         const choix = momentsInclus(x).filter((m) => m !== 'dejeuner');
         if (choix.length && !f.repas_ok) {
           const v = L.verifier(db, f.date, x.p.handle, { espaceNom: x.espace, nuit: x.nuit });
-          if (!v.ok) return send(res, 409, pageDate(f.t, x, v.raison));
-          return send(res, 200, pageRepasClient(f.t, x, f.date));
+          if (!v.ok) return send(res, 409, pageDate(f.t, x, v.raison, etat));
+          return send(res, 200, pageRepasClient(f.t, x, f.date, null, etat));
         }
         const menu = R.menu(db);
-        if (choix.some((m) => !(menu[m] || []).includes(f[`repas_${m}_0`]))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.'));
+        if (choix.some((m) => !(menu[m] || []).includes(f[`repas_${m}_0`]))) return send(res, 400, pageRepasClient(f.t, x, f.date, 'Choisissez votre repas.', etat));
         if (cmd.demo) return send(res, 200, pageCommande(f.t, cmd, `Aperçu : la réservation serait confirmée pour le <b>${esc(L.longDate(f.date))}</b>. Rien n’a été enregistré.`, true));
         const r = L.reserver(db, {
-          date: f.date, produit: x.p.handle, etat: x.etat, espaceNom: x.espace, nuit: x.nuit, nom: cmd.nom, courriel: cmd.email,
+          date: f.date, produit: x.p.handle, etat, espaceNom: x.espace, nuit: x.nuit, nom: cmd.nom, courriel: cmd.email,
           telephone: cmd.telephone, commande: cmd.name, ligne_id: x.l.id, quantite: x.l.quantite, source: 'client',
         });
-        if (!r.ok) return send(res, 409, pageDate(f.t, x, r.raison));
+        if (!r.ok) return send(res, 409, pageDate(f.t, x, r.raison, etat));
         const items = choix.map((m) => ({ moment: m, choix: f[`repas_${m}_0`] }));
         if (momentsInclus(x).includes('dejeuner')) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
         R.remplacer(db, r.id, items);
