@@ -1,5 +1,6 @@
 // Ankhora Réservations : serveur web (Node 22, aucun module externe).
 'use strict';
+const fs = require('fs');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -456,6 +457,12 @@ function createApp(db) {
 
       // Client
       if (p === '/reserver' && req.method === 'GET') return send(res, 200, formCommande());
+      if (/^\/img\/[a-z0-9-]+\.jpg$/.test(p)) {
+        const f = require('path').join(__dirname, '..', 'public', p);
+        if (!fs.existsSync(f)) return send(res, 404, 'Introuvable');
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+        return res.end(fs.readFileSync(f));
+      }
       if (p === '/r') {
         const c = shopify.normaliserNumero(url.searchParams.get('c'));
         const sig = String(url.searchParams.get('s') || '').toLowerCase();
