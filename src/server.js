@@ -111,7 +111,11 @@ function createApp(db) {
         <p><a class="btn" href="/equipe/achats/importer">Importer un fichier Excel</a></p>
         <form method="post" action="/equipe/achats/synchro"><button class="btn btn--line">Synchroniser Shopify maintenant</button></form>
         <ul class="muted">${sync('carbon', 'Carbon Living', shopify.carbon)}${sync('ankhora', 'ankhora.care', shopify.ankhora)}</ul>
-        <p class="muted">La synchronisation se fait aussi toute seule aux 15 minutes.</p></div>`, { equipe: true });
+        <p class="muted">La synchronisation se fait aussi toute seule aux 15 minutes.</p></div>
+      <div class="card"><p class="lbl">Règles d’échéance de l’ancien stock</p>
+        <ul>${(settings(db).regles_echeance || []).map((r) => `<li><b>${esc(r.nom)}</b> : jusqu’au ${esc(L.longDate(r.date))} <span class="muted">(${r.mots.map(esc).join(', ')})</span></li>`).join('')}</ul>
+        <p class="muted">Après l’échéance, la réservation en ligne est bloquée : le client doit appeler. Le montant payé devient un rabais sur un parcours à prix régulier, non cumulable avec une autre promotion. Les lignes sans règle n’ont pas de date.</p>
+        <form method="post" action="/equipe/achats/regles"><button class="btn btn--line btn--sm">Appliquer aux achats sans échéance</button></form></div>`, { equipe: true });
   }
   async function synchroniser() {
     const quand = new Date().toLocaleString('fr-CA', { timeZone: L.TZ, dateStyle: 'short', timeStyle: 'short' });
@@ -132,23 +136,23 @@ function createApp(db) {
           <button class="btn">Voir l’aperçu</button></form>
         <script>document.getElementById('fimp').addEventListener('submit',function(e){e.preventDefault();var f=document.getElementById('fichier').files[0];if(!f)return;var r=new FileReader();r.onload=function(){var b=new Uint8Array(r.result),s='';for(var i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));var fm=e.target;fm.nom.value=f.name;fm.donnees.value=btoa(s);fm.submit();};r.readAsArrayBuffer(f);});</script>`, { equipe: true });
     }
-    const { achats, erreurs } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance, creer: false });
+    const { achats, erreurs } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance, creer: false, regles: settings(db).regles_echeance });
     const opts = (k) => `<option value="">— aucune —</option>` + im.entetes.map((h, i) => `<option value="${i}"${String(im.map[k]) === String(i) ? ' selected' : ''}>${esc(h || 'Colonne ' + (i + 1))}</option>`).join('');
     const deja = new Set(db.prepare('SELECT cle FROM achats').all().map((x) => x.cle));
     const nouveaux = achats.filter((a) => !deja.has(a.cle)).length;
-    const prod = {}; for (const a of achats) prod[a.libelle] = (prod[a.libelle] || 0) + 1;
+    const prod = {}; for (const a of achats) { const k = a.libelle; prod[k] = prod[k] || { n: 0, e: a.echeance }; prod[k].n++; }
     return page('Importer', `<p class="lbl">Base de données · ${esc(im.nom)}</p><h1>Aperçu de l’import</h1>
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/equipe/achats/importer/confirmer" class="card"><input type="hidden" name="t" value="${tok}">
         <p class="lbl">Quelle colonne correspond à quoi</p>
         <div class="map">${AC.CHAMPS.map(([k, label]) => `<label>${label}<select name="m_${k}">${opts(k)}</select></label>`).join('')}
-          <label>Échéance pour tous (si vide dans le fichier)<input type="date" name="echeance" value="${esc(im.echeance || '')}"></label></div>
+          <label>Échéance si aucune règle ne s’applique<input type="date" name="echeance" value="${esc(im.echeance || '')}"></label></div>
         <p><button class="btn btn--line" formaction="/equipe/achats/importer/apercu">Mettre à jour l’aperçu</button></p>
         <p><b>${achats.length}</b> lignes d’achat (${nouveaux} nouvelles, ${achats.length - nouveaux} déjà dans la base, mises à jour)${erreurs.length ? `, <b>${erreurs.length}</b> ignorées` : ''}.</p>
         ${erreurs.length ? `<details><summary>Lignes ignorées</summary><ul class="muted">${erreurs.slice(0, 50).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
-        <p class="lbl">Ce qui a été acheté</p><ul class="muted">${Object.entries(prod).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<li>${esc(k)} : ${n}</li>`).join('')}</ul>
-        <div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th>Qté</th><th>Payé</th><th>Date</th></tr></thead><tbody>
-        ${achats.slice(0, 25).map((a) => `<tr><td>${esc(a.numero)}${a.groupe ? `<br><span class="pill pill--e">${esc(a.groupe)}</span>` : ''}</td><td>${esc(a.nom)}<br><span class="muted">${esc(a.telephone)} ${esc(a.courriel)}</span></td><td>${esc(a.libelle)}${a.etat ? `<br><span class="muted">${esc(a.etat)}</span>` : ''}</td><td>${esc(a.quantite)}${Number(a.utilise) ? ` (${esc(a.utilise)} fait)` : ''}</td><td>${esc(a.montant)}</td><td>${esc(a.date_achat || '')}</td></tr>`).join('')}
+        <p class="lbl">Ce qui a été acheté et son échéance</p><ul class="muted">${Object.entries(prod).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `<li>${esc(k)} : ${v.n} · ${v.e ? 'jusqu’au ' + esc(v.e) : '<b>pas de date</b>'}</li>`).join('')}</ul>
+        <div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th>Qté</th><th>Payé</th><th>Date</th><th>Échéance</th></tr></thead><tbody>
+        ${achats.slice(0, 25).map((a) => `<tr><td>${esc(a.numero)}${a.groupe ? `<br><span class="pill pill--e">${esc(a.groupe)}</span>` : ''}</td><td>${esc(a.nom)}<br><span class="muted">${esc(a.telephone)} ${esc(a.courriel)}</span></td><td>${esc(a.libelle)}${a.etat ? `<br><span class="muted">${esc(a.etat)}</span>` : ''}</td><td>${esc(a.quantite)}${Number(a.utilise) ? ` (${esc(a.utilise)} fait)` : ''}</td><td>${esc(a.montant)}</td><td>${esc(a.date_achat || '')}</td><td>${esc(a.echeance || '—')}</td></tr>`).join('')}
         </tbody></table></div>${achats.length > 25 ? `<p class="muted">… et ${achats.length - 25} autres.</p>` : ''}
         <p><button class="btn">Importer ${achats.length} achats</button> <a class="btn btn--line" href="/equipe/achats/importer">Choisir un autre fichier</a></p>
       </form>`, { equipe: true });
@@ -590,7 +594,7 @@ function createApp(db) {
           }
         }
         if (!cmd) return send(res, 404, formCommande('Nous ne trouvons pas cette commande avec ce courriel ou ce téléphone. Vérifiez le numéro (il commence par AK ou CL) et le courriel ou le téléphone donné lors de l’achat.', f));
-        if (cmd.echu) return send(res, 200, formCommande(`Cette commande ne peut plus être réservée en ligne. Appelez-nous au ${PHONE}, nous allons trouver une solution avec vous.`, f));
+        if (cmd.echu) return send(res, 200, formCommande(`La date limite pour réserver cette commande est passée.${cmd.credit ? ` Le montant payé (${cmd.credit.toFixed(2).replace('.', ',')} $)` : ' Le montant payé'} peut être appliqué en rabais sur un parcours à prix régulier (non cumulable avec une autre promotion). Appelez-nous au ${PHONE} pour en profiter.`, f));
         return redirect(res, '/reserver/commande?t=' + newToken(cmd));
       }
       if (p === '/reserver/commande') {
@@ -657,6 +661,10 @@ function createApp(db) {
           const r = String(f.retour || '');
           return redirect(res, r.startsWith('/equipe/') ? r : '/equipe/achats');
         }
+        if (p === '/equipe/achats/regles' && req.method === 'POST') {
+          const n = AC.appliquerRegles(db, settings(db).regles_echeance);
+          return redirect(res, '/equipe/achats?ok=' + encodeURIComponent(`${n} achats ont reçu une échéance.`));
+        }
         if (p === '/equipe/achats/synchro' && req.method === 'POST') {
           await synchroniser();
           return redirect(res, '/equipe/achats?ok=' + encodeURIComponent('Synchronisation terminée.'));
@@ -681,7 +689,7 @@ function createApp(db) {
           im.echeance = /^\d{4}-\d{2}-\d{2}$/.test(f.echeance || '') ? f.echeance : null;
           if (p.endsWith('/apercu')) return send(res, 200, pageImport(f.t));
           if (im.map.numero === undefined) return send(res, 400, pageImport(f.t, 'Choisissez la colonne du numéro de commande.'));
-          const { achats } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance });
+          const { achats } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance, regles: settings(db).regles_echeance });
           db.exec('BEGIN');
           try { for (const a of achats) AC.enregistrer(db, a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return send(res, 500, pageImport(f.t, 'Erreur : ' + e.message)); }
           imports.delete(f.t);

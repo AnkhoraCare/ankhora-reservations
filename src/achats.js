@@ -61,6 +61,7 @@ function trouver(db, num, ident, sansIdent) {
   return {
     name: n, source: 'achats', email: (rows.find((r) => r.courriel) || {}).courriel || '', nom: r0.nom || 'Client', telephone: (rows.find((r) => r.telephone) || {}).telephone || '',
     statusPageUrl: '', echu: rows.length > 0 && !valides.length,
+    credit: rows.filter((r) => !valides.includes(r) && r.statut !== 'annule').reduce((t, r) => t + (r.montant || 0), 0),
     lignes: valides.map((r) => ({ id: r.ligne_id, handle: r.handle || r.produit, titre: r.libelle || 'Parcours', variante: r.variante || r.etat || 'Default Title', quantite: Math.max(0, r.quantite - r.utilise) })),
   };
 }
@@ -78,7 +79,21 @@ function avecReservations(db, rows) {
   });
 }
 
-const ETAPES = { a_reserver: 'À réserver', reserve: 'Tout réservé', rabais: 'Converti en rabais', expire: 'Échu', annule: 'Annulé' };
+const ETAPES = { a_reserver: 'À réserver', reserve: 'Tout réservé', rabais: 'Converti en rabais', expire: 'Échu → rabais', annule: 'Annulé' };
+
+/** Échéance selon les règles (mots trouvés dans ce qui a été acheté, le groupe ou le numéro) */
+function echeancePour(regles, ...textes) {
+  const t = ' ' + plat(textes.join(' ')).replace(/\s+/g, ' ') + ' ';
+  for (const r of regles || []) if ((r.mots || []).some((m) => { const k = plat(m); return k.endsWith(' ') ? t.includes(' ' + k) : new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`).test(t); })) return r.date;
+  return null;
+}
+function appliquerRegles(db, regles) {
+  const rows = db.prepare("SELECT id, libelle, groupe, numero FROM achats WHERE source = 'ancien' AND echeance IS NULL").all();
+  const u = db.prepare("UPDATE achats SET echeance = ?, maj_le = datetime('now') WHERE id = ?");
+  let n = 0;
+  for (const r of rows) { const d = echeancePour(regles, r.libelle, r.groupe, r.numero); if (d) { u.run(d, r.id); n++; } }
+  return n;
+}
 
 function lister(db, { q = '', etape = '', source = '' } = {}) {
   let rows = db.prepare('SELECT a.*, p.nom produit_nom FROM achats a LEFT JOIN produits p ON p.handle = a.produit ORDER BY COALESCE(a.date_achat, a.maj_le) DESC, a.id DESC').all();
@@ -136,7 +151,7 @@ function deviner(entetes) {
 }
 
 /** Transforme les lignes de l'Excel en achats (sans encore les enregistrer) */
-function preparer(db, rows, map, { echeance = null, creer = true } = {}) {
+function preparer(db, rows, map, { echeance = null, creer = true, regles = null } = {}) {
   const get = (r, k) => (map[k] === undefined || map[k] === '' ? '' : String(r[Number(map[k])] || '').trim());
   const X = require('./xlsx');
   const out = []; const erreurs = [];
@@ -151,7 +166,7 @@ function preparer(db, rows, map, { echeance = null, creer = true } = {}) {
       cle: `ancien:${num}:${slug(libelle) || 'x'}:${slug(nom) || i}`, source: 'ancien', numero: num, groupe: get(r, 'groupe') || null,
       nom, courriel: get(r, 'courriel'), telephone: get(r, 'telephone'), libelle: libelle || 'Ancien forfait', produit, handle: produit,
       etat: get(r, 'etat') || etatPour(libelle), quantite: get(r, 'quantite') || 1, utilise: get(r, 'utilise') || 0, montant: get(r, 'montant'),
-      date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: X.dateIso(get(r, 'echeance')) || echeance, note: get(r, 'note') || null,
+      date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: X.dateIso(get(r, 'echeance')) || echeancePour(regles, libelle, get(r, 'groupe'), num) || echeance, note: get(r, 'note') || null,
     });
   });
   return { achats: out, erreurs };
@@ -192,4 +207,4 @@ async function synchroniser(db, client, source, depuis) {
   return n;
 }
 
-module.exports = { enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };
+module.exports = { echeancePour, appliquerRegles, enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };

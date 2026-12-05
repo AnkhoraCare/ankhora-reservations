@@ -257,16 +257,16 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(r.status, 303, 'import confirmé');
   assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM achats WHERE source = 'ancien'").get().n, 3);
   const a1 = db2.prepare("SELECT * FROM achats WHERE numero = 'CL2545'").get();
-  assert.strictEqual(a1.nom, 'Josée Côté'); assert.strictEqual(a1.produit, 'ancien-essentiel-4'); assert.strictEqual(a1.date_achat, '2026-03-14'); assert.strictEqual(a1.echeance, '2027-01-31');
+  assert.strictEqual(a1.nom, 'Josée Côté'); assert.strictEqual(a1.produit, 'ancien-essentiel-4'); assert.strictEqual(a1.date_achat, '2026-03-14'); assert.strictEqual(a1.echeance, '2027-02-28', 'règle : anciens forfaits');
   const a2 = db2.prepare("SELECT * FROM achats WHERE numero = 'AK0003'").get();
-  assert.strictEqual(a2.produit, 'ankhora-signature'); assert.strictEqual(a2.etat, 'Calme & Régulation'); assert.strictEqual(a2.quantite, 2);
+  assert.strictEqual(a2.echeance, '2027-01-31', 'sans règle : date du formulaire'); assert.strictEqual(a2.produit, 'ankhora-signature'); assert.strictEqual(a2.etat, 'Calme & Régulation'); assert.strictEqual(a2.quantite, 2);
   assert.ok(db2.prepare("SELECT 1 FROM achats WHERE numero = 'IDO-ESSENTIEL4' AND quantite = 12").get(), 'code corporatif');
   // Réimport : pas de doublons
   r = await post('/equipe/achats/importer', { nom: 'vieux-stock.xlsx', donnees: XB }, { cookie });
   const tok2 = (await r.text()).match(/name="t" value="([0-9a-f]+)"/)[1];
   await post('/equipe/achats/importer/confirmer', { t: tok2, ...mapF }, { cookie });
   assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM achats WHERE source = 'ancien'").get().n, 3, 'pas de doublons');
-  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2545'").get().echeance, '2027-01-31', 'échéance gardée');
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2545'").get().echeance, '2027-02-28', 'échéance gardée');
 
   // Le client réserve avec un numéro CL et son courriel
   r = await post('/reserver', { commande: 'cl 2545', courriel: 'Josee@Exemple.ca' });
@@ -290,11 +290,16 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   r = await post('/equipe/achats/modifier', { id: String(idAk), statut: 'rabais', echeance: '', note: 'Rabais 125 $', retour: '/equipe/achats' }, { cookie });
   assert.strictEqual(r.status, 303);
   r = await post('/reserver', { commande: 'AK0003', courriel: '5145552222' });
-  assert.ok((await r.text()).includes('ne peut plus être réservée'), 'rabais : appeler');
+  html = await r.text();
+  assert.ok(html.includes('date limite') && html.includes('250,00 $') && html.includes('prix régulier'), 'rabais : montant et appel');
   // Échu
   db2.prepare("UPDATE achats SET echeance = '2020-01-01' WHERE numero = 'IDO-ESSENTIEL4'").run();
   assert.strictEqual(AC.lister(db2, { q: 'ido essentiel4' }).rows[0].etape, 'expire', 'échu');
 
+  // Règles d'échéance appliquées après coup
+  db2.prepare("INSERT INTO achats (cle, source, numero, libelle, quantite, ligne_id) VALUES ('t1', 'ancien', 'CL1999', 'Provision 150 $', 1, 'achat:t1')").run();
+  r = await post('/equipe/achats/regles', {}, { cookie });
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL1999'").get().echeance, '2027-04-30', 'provision');
   // Page base de données, filtres et recherche
   html = await (await fetch(`${base}/equipe/achats`, { headers: { cookie } })).text();
   assert.ok(html.includes('Tout ce qui a été acheté') && html.includes('CL2545') && html.includes('IDO-ESSENTIEL4'));
