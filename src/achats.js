@@ -134,9 +134,14 @@ function lister(db, { q = '', etape = '', source = '' } = {}) {
   return { rows: out, compte, total: rows.length };
 }
 
-function changer(db, id, { statut, echeance, note }) {
+function changer(db, id, { statut, echeance, note, courriel, telephone }) {
   const a = db.prepare('SELECT * FROM achats WHERE id = ?').get(id);
   if (!a) return false;
+  if (courriel !== undefined || telephone !== undefined) {
+    db.prepare("UPDATE achats SET courriel = ?, telephone = ? WHERE id = ?").run(
+      courriel === undefined ? a.courriel : (String(courriel).trim().toLowerCase() || null),
+      telephone === undefined ? a.telephone : (String(telephone).trim() || null), id);
+  }
   db.prepare(`UPDATE achats SET statut = ?, echeance = ?, note = ?, maj_le = datetime('now') WHERE id = ?`)
     .run(STATUTS[statut] ? statut : a.statut, /^\d{4}-\d{2}-\d{2}$/.test(echeance || '') ? echeance : null, (note || '').trim() || null, id);
   return true;

@@ -369,6 +369,9 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const cc = await AC.completerCoordonnees(db2, { gql: async (q, v) => ({ orders: { nodes: v.q === 'name:#CL2121' ? [{ name: '#CL2121', email: 'Cathy@X.ca', phone: null, billingAddress: { phone: '5817220585' } }] : [] } }) });
   assert.deepStrictEqual(cc.trouves, ['CL2121'], 'courriel trouvé dans Carbon Living');
   assert.strictEqual(db2.prepare("SELECT courriel FROM achats WHERE numero = 'CL2121'").get().courriel, 'cathy@x.ca');
+  const idC = db2.prepare("SELECT id FROM achats WHERE numero = 'CL2121'").get().id;
+  await post('/equipe/achats/modifier', { id: String(idC), statut: 'actif', echeance: '', note: '', courriel: ' Cathy.R@X.ca ', telephone: '581 722-0585' }, { cookie });
+  assert.strictEqual(db2.prepare('SELECT courriel FROM achats WHERE id = ?').get(idC).courriel, 'cathy.r@x.ca', 'courriel modifiable par l’équipe');
   // Échéance : pas de date après la date limite ; export des destinataires avec lien signé
   const ech = new Date(Date.now() + 20 * 86400e3).toISOString().slice(0, 10);
   AC.enregistrer(db2, { cle: 'ancien:AK0901', source: 'ancien', numero: 'AK0901', nom: 'Marie Échéance', courriel: 'marie@x.ca', libelle: 'Essentiel', produit: 'ankhora-signature', quantite: 1, echeance: ech });

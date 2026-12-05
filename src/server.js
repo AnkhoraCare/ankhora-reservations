@@ -87,6 +87,8 @@ function createApp(db) {
           <input type="hidden" name="id" value="${r.id}"><input type="hidden" name="retour" value="${esc(retour)}">
           <label>Statut<select name="statut">${Object.entries(AC.STATUTS).map(([k, v]) => `<option value="${k}"${k === r.statut ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
           <label>Échéance<input type="date" name="echeance" value="${esc(r.echeance || '')}"></label>
+          <label>Courriel<input type="email" name="courriel" value="${esc(r.courriel || '')}"></label>
+          <label>Téléphone<input name="telephone" value="${esc(r.telephone || '')}"></label>
           <label>Note<input name="note" value="${esc(r.note || '')}"></label>
           <button class="btn btn--sm">Enregistrer</button></form></details></td></tr>`;
   }
