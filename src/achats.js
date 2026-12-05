@@ -95,7 +95,7 @@ function lier(db) {
   const libres = db.prepare(`SELECT id, nom, commande, date FROM reservations WHERE statut = 'confirmee' AND ligne_id IS NULL`).all();
   if (!libres.length) return 0;
   const achats = db.prepare(`SELECT * FROM achats WHERE statut = 'actif' AND produit <> 'carte-cadeau' AND ligne_id IS NOT NULL ORDER BY id`).all();
-  const pris = db.prepare(`SELECT COUNT(*) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`);
+  const pris = db.prepare(`SELECT COALESCE(SUM(MAX(personnes, 1)), 0) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`);
   const maj = db.prepare('UPDATE reservations SET ligne_id = ? WHERE id = ? AND ligne_id IS NULL');
   const num = (x) => String(x || '').replace(/^#/, '').trim().toUpperCase();
   let n = 0;
@@ -111,18 +111,20 @@ function lier(db) {
 
 /** Lignes avec ce qui est réservé et ce qui reste */
 function avecReservations(db, rows) {
-  const q = db.prepare(`SELECT id, date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`);
+  const q = db.prepare(`SELECT id, date, personnes FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`);
   const auj = L.today();
   return rows.map((r) => {
     const res = q.all(r.ligne_id);
-    const reste = Math.max(0, r.quantite - r.utilise - res.length);
+    // Une réservation pour 2 personnes utilise 2 parcours d'un achat « 2x »
+    const places = res.reduce((t, x) => t + Math.max(1, Number(x.personnes) || 1), 0);
+    const reste = Math.max(0, r.quantite - r.utilise - places);
     const echu = r.statut === 'actif' && r.echeance && r.echeance < auj;
     const etape = r.statut !== 'actif' ? r.statut : echu ? 'expire' : r.produit === 'carte-cadeau' ? (reste > 0 ? 'a_reserver' : 'reserve') : reste > 0 ? 'a_reserver' : 'reserve';
     return { ...r, reservations: res, reste, etape };
   });
 }
 
-const ETAPES = { a_reserver: 'À réserver', reserve: 'Tout réservé', rabais: 'Converti en rabais', expire: 'Échu → rabais', annule: 'Annulé' };
+const ETAPES = { a_reserver: 'À réserver', reserve: 'Réservé', rabais: 'Converti en rabais', expire: 'Échu → rabais', annule: 'Annulé' };
 
 /** Échéance selon les règles (mots trouvés dans ce qui a été acheté, le groupe ou le numéro) */
 function echeancePour(regles, ...textes) {
