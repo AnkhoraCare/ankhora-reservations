@@ -5,6 +5,7 @@
 // (AK1001 « Anne Test », AK1002 « Béa Ajouts ») partaient en vrais courriels.
 for (const k of Object.keys(process.env)) if (/^(KLAVIYO|SHOPIFY|AVIS_|SMTP|RESEND|SENDGRID)/.test(k)) delete process.env[k];
 process.env.NODE_ENV = 'test';
+process.env.CLE_RAPPORT_SHA256 = require('crypto').createHash('sha256').update('cle-test').digest('hex');
 const assert = require('node:assert');
 const http = require('node:http');
 const { open, settings, setSetting } = require('../src/db');
@@ -414,6 +415,14 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.ok(html.includes('Inclus dans votre parcours') && !html.includes('en sus'), 'Ancrage : dîner inclus');
   const pd = AC.produitPour(db2, 'Essentiel 1 dodo', true, true).produit;
   assert.strictEqual(L.produit(db2, pd).nuit, 1, '1 dodo = soin nocturne');
+
+  // Rapport : export CSV protégé par une clé
+  r = await fetch(`${base}/api/rapport/soins.csv?cle=mauvaise`);
+  assert.strictEqual(r.status, 403);
+  const csvS = await (await fetch(`${base}/api/rapport/soins.csv?cle=cle-test&du=2020-01-01&au=2099-12-31`)).text();
+  assert.ok(csvS.startsWith('date,heure,code') && /,C45,Crânio-sensoriel,45,/.test(csvS) && csvS.includes('CL2113'), 'soins exportés');
+  const csvJ = await (await fetch(`${base}/api/rapport/jours.csv?cle=cle-test&du=${dz}&au=${dz}`)).text();
+  assert.ok(csvJ.split('\n')[1].startsWith(dz), 'jours exportés');
 
   srv.close();
   console.log('Tous les tests passent.');

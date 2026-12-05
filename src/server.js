@@ -13,6 +13,8 @@ const A = require('./avis');
 const AC = require('./achats');
 const X = require('./xlsx');
 const ADDONS = { soin: 'ankhora-soin', nuit: 'ankhora-nuit' };
+// Empreinte de la clé du rapport (la clé elle-même n'est que dans la formule IMPORTDATA du Google Sheet)
+const CLE_RAPPORT_SHA256 = process.env.CLE_RAPPORT_SHA256 || '13cbd8309a3369b821a03621f32a9a7e396879feb52b4295b902f77b7527756a';
 const { esc, page, photo, photoEtat } = require('./views');
 
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ankhora.db');
@@ -643,6 +645,34 @@ function createApp(db) {
         if (!fs.existsSync(f)) return send(res, 404, 'Introuvable');
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
         return res.end(fs.readFileSync(f));
+      }
+      // Rapport de gestion (Google Sheet, IMPORTDATA) : clients et soins par jour, en CSV, protégé par une clé
+      if (p === '/api/rapport/soins.csv' || p === '/api/rapport/jours.csv') {
+        const cle = String(url.searchParams.get('cle') || '');
+        const h = crypto.createHash('sha256').update(cle).digest('hex');
+        if (!crypto.timingSafeEqual(Buffer.from(h), Buffer.from(CLE_RAPPORT_SHA256))) return send(res, 403, 'Accès refusé');
+        const du = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('du') || '') ? url.searchParams.get('du') : L.addDays(L.today(), -45);
+        const au = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('au') || '') ? url.searchParams.get('au') : L.addDays(L.today(), 1);
+        const csv = (rows) => rows.map((r) => r.map((v) => { const t = v == null ? '' : String(v); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(',')).join('\n') + '\n';
+        const out = [];
+        if (p.endsWith('soins.csv')) {
+          out.push(['date', 'heure', 'code', 'type', 'duree', 'client', 'commande', 'massotherapeute', 'note', 'id']);
+          const rows = db.prepare(`SELECT s.*, t.nom therapeute FROM soins s LEFT JOIN therapeutes t ON t.id = s.therapeute_id
+            WHERE s.date >= ? AND s.date <= ? AND s.statut = 'confirme' ORDER BY s.date, COALESCE(s.heure, '99'), s.id`).all(du, au);
+          for (const so of rows) out.push([so.date, so.heure, (/cr[aâ]nio/i.test(so.type) ? 'C' : 'N') + so.duree, so.type, so.duree, so.client, so.commande, so.therapeute || 'À assigner', so.note, so.id]);
+        } else {
+          out.push(['date', 'clients', 'reservations', 'soins', 'soins_sans_massotherapeute', 'soins_nocturnes', 'journee_bloquee', 'note_du_jour']);
+          for (let d = du; d <= au; d = L.addDays(d, 1)) {
+            const nres = db.prepare("SELECT COUNT(*) n FROM reservations WHERE date = ? AND statut = 'confirmee'").get(d).n;
+            const so = db.prepare("SELECT COUNT(*) n, SUM(therapeute_id IS NULL) sans FROM soins WHERE date = ? AND statut = 'confirme'").get(d);
+            const nuits = db.prepare("SELECT COUNT(*) n FROM reservations WHERE date = ? AND statut = 'confirmee' AND espace_id IS NOT NULL").get(d).n;
+            const j = L.jour(db, d) || {};
+            if (!nres && !so.n && !j.bloque && !j.note) continue;
+            out.push([d, L.occupation(db, d), nres, so.n, so.sans || 0, nuits, j.bloque ? 'oui' : '', j.note || '']);
+          }
+        }
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(csv(out));
       }
       if (p === '/r') {
         const c = AC.numero(url.searchParams.get('c')) || null;
