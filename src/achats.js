@@ -198,6 +198,24 @@ function preparer(db, rows, map, { echeance = null, creer = true, regles = null 
 // « Carbon Living » contient « living » : on ne regarde pas le vendeur, seulement le titre, la variante et le handle
 const ESTANKHORA = /ankhora|parcours|decouverte|exploration|signature|immersion|momentum|\bvip\b|soin nocturne/;
 
+/** Ancien stock sans courriel : on va le chercher dans la commande Carbon Living (CL####) */
+async function completerCoordonnees(db, client) {
+  const rows = db.prepare("SELECT id, numero, courriel, telephone FROM achats WHERE (courriel IS NULL OR courriel = '') AND numero LIKE 'CL%'").all();
+  const res = { trouves: [], introuvables: [] };
+  const u = db.prepare("UPDATE achats SET courriel = COALESCE(NULLIF(courriel, ''), ?), telephone = COALESCE(NULLIF(telephone, ''), ?), maj_le = datetime('now') WHERE id = ?");
+  for (const r of rows) {
+    const n = String(r.numero).replace(/^#/, '');
+    let o = null;
+    for (const q of [`name:${n}`, `name:#${n}`]) {
+      const d = await client.gql('query($q:String!){ orders(first:5, query:$q){ nodes{ name email phone billingAddress{ phone } } } }', { q });
+      o = d.orders.nodes.find((x) => x.name.replace(/^#/, '').toUpperCase() === n.toUpperCase());
+      if (o) break;
+    }
+    if (o && o.email) { u.run(o.email.trim().toLowerCase(), o.phone || (o.billingAddress || {}).phone || null, r.id); res.trouves.push(n); } else res.introuvables.push(n);
+  }
+  return res;
+}
+
 async function synchroniser(db, client, source, depuis) {
   let after = null; let n = 0;
   do {
@@ -230,4 +248,4 @@ async function synchroniser(db, client, source, depuis) {
   return n;
 }
 
-module.exports = { echeancePour, appliquerRegles, enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };
+module.exports = { completerCoordonnees, echeancePour, appliquerRegles, enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };

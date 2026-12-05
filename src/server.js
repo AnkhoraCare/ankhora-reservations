@@ -700,6 +700,11 @@ function createApp(db) {
           const n = AC.appliquerRegles(db, settings(db).regles_echeance);
           return redirect(res, '/equipe/achats?ok=' + encodeURIComponent(`${n} achats ont reçu une échéance.`));
         }
+        if (p === '/equipe/achats/completer' && req.method === 'POST') {
+          if (!shopify.carbon.configured()) return redirect(res, '/equipe/achats?ok=' + encodeURIComponent('Carbon Living n’est pas connecté.'));
+          const r = await AC.completerCoordonnees(db, shopify.carbon);
+          return redirect(res, '/equipe/achats?ok=' + encodeURIComponent(`Courriels trouvés : ${r.trouves.join(', ') || 'aucun'}. Introuvables : ${r.introuvables.join(', ') || 'aucun'}.`));
+        }
         if (p === '/equipe/achats/synchro' && req.method === 'POST') {
           await synchroniser();
           return redirect(res, '/equipe/achats?ok=' + encodeURIComponent('Synchronisation terminée.'));

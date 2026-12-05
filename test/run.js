@@ -365,6 +365,10 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   if (!html.includes('C’est réservé')) { const m2 = html.match(/name="repas_(\w+)_0"/g) || []; r = await post('/reserver/confirmer', { t: ts, l: '0', date: ds, etat: 'Calme & Régulation', repas_ok: '1', ...Object.fromEntries(m2.map((x) => { const k = x.match(/repas_\w+_0/)[0]; return [k, (html.split(`name="${k}"`)[1].match(/<option>([^<]+)<\/option>/) || [])[1]]; })) }); html = await r.text(); }
   assert.ok(html.includes('C’est réservé'), 'réservé avec état');
   assert.strictEqual(db2.prepare("SELECT etat FROM reservations WHERE commande = 'CL2663'").get().etat, 'Calme & Régulation');
+  AC.enregistrer(db2, { cle: 'ancien:CL2121', source: 'ancien', numero: 'CL2121', nom: 'Cathy R', libelle: 'Essentiel', produit: 'ankhora-signature', quantite: 1 });
+  const cc = await AC.completerCoordonnees(db2, { gql: async (q, v) => ({ orders: { nodes: v.q === 'name:#CL2121' ? [{ name: '#CL2121', email: 'Cathy@X.ca', phone: null, billingAddress: { phone: '5817220585' } }] : [] } }) });
+  assert.deepStrictEqual(cc.trouves, ['CL2121'], 'courriel trouvé dans Carbon Living');
+  assert.strictEqual(db2.prepare("SELECT courriel FROM achats WHERE numero = 'CL2121'").get().courriel, 'cathy@x.ca');
   // Échéance : pas de date après la date limite ; export des destinataires avec lien signé
   const ech = new Date(Date.now() + 20 * 86400e3).toISOString().slice(0, 10);
   AC.enregistrer(db2, { cle: 'ancien:AK0901', source: 'ancien', numero: 'AK0901', nom: 'Marie Échéance', courriel: 'marie@x.ca', libelle: 'Essentiel', produit: 'ankhora-signature', quantite: 1, echeance: ech });
