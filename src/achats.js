@@ -16,9 +16,19 @@ const ETATS = [[/clarte/, 'Clarté mentale'], [/calme|regulation/, 'Calme & Rég
   [/performance|optimisation/, 'Optimisation & Performance'], [/recharge|vitalite|energie/, 'Recharge & Vitalité']];
 
 /** Produit du tableau pour un libellé. Les anciens forfaits (Essentiel 4, Détox…) sont créés au besoin et comptent dans les places. */
-function produitPour(db, libelle, creer = true) {
+function produitPour(db, libelle, creer = true, ancienStock = false) {
   const t = plat(libelle);
-  for (const [re, h] of PARCOURS) if (re.test(t) && L.produit(db, h)) return { produit: h, ancien: false };
+  // Ancien stock : seules les ALTA Découverte et Exploration (2 stations) deviennent les nouveaux parcours ; les soins et cartes cadeaux ne prennent pas de place
+  if (ancienStock) {
+    if (/neuro|cranio|\bsoin\b/.test(t)) return { produit: 'soin-seul', ancien: false };
+    if (/carte cadeau|certificat/.test(t)) {
+      if (creer) db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, 0, 0)').run('carte-cadeau', 'Carte cadeau');
+      return { produit: 'carte-cadeau', ancien: true };
+    }
+    if (/exploration|exploratoire/.test(t)) return { produit: 'ankhora-exploration', ancien: false };
+    if (/decouverte/.test(t)) return { produit: 'ankhora-decouverte', ancien: false };
+    if (/signature/.test(t)) return { produit: 'ankhora-signature', ancien: false };
+  } else for (const [re, h] of PARCOURS) if (re.test(t) && L.produit(db, h)) return { produit: h, ancien: false };
   const h = 'ancien-' + (slug(libelle) || 'forfait');
   if (creer) db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, 1, 0)').run(h, String(libelle || 'Ancien forfait').trim());
   return { produit: h, ancien: true };
@@ -167,14 +177,14 @@ function preparer(db, rows, map, { echeance = null, creer = true, regles = null 
     const libelle = get(r, 'libelle');
     if (!num) { erreurs.push(`Ligne ${i + 2} : pas de numéro de commande`); return; }
     const nom = [get(r, 'prenom'), get(r, 'nom')].filter(Boolean).join(' ');
-    const { produit } = produitPour(db, libelle || 'Ancien forfait', creer);
+    const { produit } = produitPour(db, libelle || 'Ancien forfait', creer, true);
     const tout = plat([num, libelle, get(r, 'groupe')].join(' '));
     const groupe = get(r, 'groupe') || (/(^|[^a-z])ido([^a-z]|$)|idolem/.test(tout) ? 'IDO (Idolem)' : /mouvement|c.est assez|cetace/.test(tout) ? 'Mouvement C’est assez' : null);
     out.push({
       cle: `ancien:${num}:${slug(libelle) || 'x'}:${slug(nom || get(r, 'courriel') || get(r, 'telephone')) || i}`, source: 'ancien', numero: num, groupe,
       nom, courriel: get(r, 'courriel'), telephone: get(r, 'telephone'), libelle: libelle || 'Ancien forfait', produit, handle: produit,
       etat: get(r, 'etat') || etatPour(libelle), quantite: get(r, 'quantite') || 1, utilise: get(r, 'utilise') || 0, montant: get(r, 'montant'),
-      date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: X.dateIso(get(r, 'echeance')) || echeancePour(regles, libelle, get(r, 'groupe'), num) || echeance, note: get(r, 'note') || null,
+      date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: /^(aucune|sans|non)$/i.test(get(r, 'echeance')) ? null : X.dateIso(get(r, 'echeance')) || echeancePour(regles, libelle, get(r, 'groupe'), num) || echeance, note: get(r, 'note') || null,
     });
   });
   return { achats: out, erreurs };
