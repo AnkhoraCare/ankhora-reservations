@@ -21,11 +21,32 @@ function init(db) {
       note TEXT, commande TEXT, ligne_id TEXT, cle_import TEXT UNIQUE,
       statut TEXT NOT NULL DEFAULT 'confirme');
     CREATE INDEX IF NOT EXISTS idx_soins_date ON soins(date, statut);`);
+  // Disponibilités par demi-journée : ["2am", "4pm", ...] (0 = dimanche). Vide = on garde les jours entiers.
+  try { db.exec('ALTER TABLE therapeutes ADD COLUMN creneaux TEXT'); } catch (_) { /* existe déjà */ }
+  // Équipe d'Ankhora (Valérie, 5 déc. 2026) : ajoutées une seule fois, sans disponibilités (à cocher dans Réglages)
+  const existe = db.prepare('SELECT COUNT(*) n FROM therapeutes WHERE lower(nom) LIKE ?');
+  const ajout = db.prepare("INSERT INTO therapeutes (nom, jours, max_par_jour, creneaux) VALUES (?, '[]', 4, '[]')");
+  if (!db.prepare("SELECT valeur FROM reglages WHERE cle = 'equipe_2026_12'").get()) {
+    for (const [prenom, nom] of [['nicole', 'Nicole'], ['joelle', 'Joelle McGuire'], ['m_lanie', 'Mélanie Guay'], ['karine', 'Karine Labrecque'], ['sylvie', 'Sylvie Roy']])
+      if (!existe.get(prenom + '%').n) ajout.run(nom);
+    db.prepare("INSERT OR REPLACE INTO reglages (cle, valeur) VALUES ('equipe_2026_12', '1')").run();
+  }
+}
+
+const MOMENTS = ['am', 'pm'];
+function creneauxDe(t) {
+  let c = null;
+  try { c = t.creneaux ? JSON.parse(t.creneaux) : null; } catch (_) { c = null; }
+  if (!Array.isArray(c)) c = JSON.parse(t.jours || '[]').flatMap((i) => [i + 'am', i + 'pm']);
+  return c;
 }
 
 function therapeutes(db, tous = false) {
   return db.prepare(`SELECT * FROM therapeutes ${tous ? '' : 'WHERE actif = 1'} ORDER BY nom`).all()
-    .map((t) => ({ ...t, jours: JSON.parse(t.jours) }));
+    .map((t) => {
+      const creneaux = creneauxDe(t);
+      return { ...t, creneaux, jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => creneaux.includes(i + 'am') || creneaux.includes(i + 'pm')) };
+    });
 }
 
 function ajouter(db, s) {
@@ -47,7 +68,8 @@ function dispo(db, date) {
   const soins = duJour(db, date);
   return therapeutes(db).filter((t) => t.jours.includes(wd)).map((t) => {
     const n = soins.filter((s) => s.therapeute_id === t.id).length;
-    return { ...t, assignes: n, restant: Math.max(0, t.max_par_jour - n) };
+    const am = t.creneaux.includes(wd + 'am'), pm = t.creneaux.includes(wd + 'pm');
+    return { ...t, am, pm, moment: am && pm ? 'journée' : am ? 'AM' : 'PM', assignes: n, restant: Math.max(0, t.max_par_jour - n) };
   });
 }
 
@@ -78,4 +100,4 @@ function depuisVariante(v) {
   return TYPES.includes(type) && DUREES.includes(duree) ? { type, duree } : null;
 }
 
-module.exports = { TYPES, DUREES, init, therapeutes, ajouter, duJour, dispo, capaciteJour, assigner, annuler, suivreReservation, depuisVariante };
+module.exports = { MOMENTS, TYPES, DUREES, init, therapeutes, ajouter, duJour, dispo, capaciteJour, assigner, annuler, suivreReservation, depuisVariante };

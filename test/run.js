@@ -204,6 +204,30 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   // Soins : thérapeute, ajout, assignation
   r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', th_nouveau: 'Julie', th_jn_3: '1', th_jn_5: '1', th_maxn: '3' }, { cookie });
   const julie = db2.prepare("SELECT id FROM therapeutes WHERE nom = 'Julie'").get().id;
+  {
+    // Équipe ajoutée d'office, sans disponibilités ; jours entiers convertis en AM + PM
+    const noms = db2.prepare('SELECT nom FROM therapeutes').all().map((t) => t.nom);
+    for (const n of ['Nicole', 'Joelle McGuire', 'Mélanie Guay', 'Karine Labrecque', 'Sylvie Roy']) assert.ok(noms.includes(n), 'thérapeute ' + n);
+    const S2 = require('../src/soins');
+    const j = S2.therapeutes(db2).find((t) => t.nom === 'Julie');
+    assert.deepStrictEqual(j.creneaux, ['3am', '3pm', '5am', '5pm']);
+    const nic = S2.therapeutes(db2).find((t) => t.nom === 'Nicole');
+    assert.deepStrictEqual(nic.creneaux, []);
+    html = await (await fetch(`${base}/equipe/reglages`, { headers: { cookie } })).text();
+    assert.ok(html.includes(`name="th_c${nic.id}_2_am"`), 'cases AM/PM');
+    // Nicole : mardi PM seulement
+    r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${nic.id}`]: 'Nicole', [`th_c${nic.id}_2_pm`]: '1', [`th_max${nic.id}`]: '3', [`th_actif${nic.id}`]: '1',
+      [`th_nom${j.id}`]: 'Julie', [`th_c${j.id}_3_am`]: '1', [`th_c${j.id}_3_pm`]: '1', [`th_c${j.id}_5_am`]: '1', [`th_max${j.id}`]: '3', [`th_actif${j.id}`]: '1' }, { cookie });
+    const n2 = S2.therapeutes(db2).find((t) => t.nom === 'Nicole');
+    assert.deepStrictEqual(n2.creneaux, ['2pm']); assert.deepStrictEqual(n2.jours, [2]);
+    let mardi = L.today(); while (L.weekday(mardi) !== 2) mardi = L.addDays(mardi, 1);
+    const dp = S2.dispo(db2, mardi).find((t) => t.nom === 'Nicole');
+    assert.strictEqual(dp.moment, 'PM');
+    let ven = L.today(); while (L.weekday(ven) !== 5) ven = L.addDays(ven, 1);
+    assert.strictEqual(S2.dispo(db2, ven).find((t) => t.nom === 'Julie').moment, 'AM');
+    // remettre Julie mercredi + vendredi entiers pour la suite
+    r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${j.id}`]: 'Julie', [`th_j${j.id}_3`]: '1', [`th_j${j.id}_5`]: '1', [`th_max${j.id}`]: '3', [`th_actif${j.id}`]: '1' }, { cookie });
+  }
   html = await (await fetch(`${base}/equipe/soins?du=${m[1]}&jours=62`, { headers: { cookie } })).text();
   assert.ok(html.includes('Crânio-sensoriel') && html.includes('Béa Ajouts'), 'soin acheté visible');
   r = await post('/equipe/soins/ajouter', { date: m[1], type: 'Neurosensoriel Régulation', duree: '90', client: 'Walk-in soin', therapeute: String(julie) }, { cookie });
