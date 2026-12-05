@@ -231,7 +231,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
     r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${syl.id}`]: 'Sylvie Roy', [`th_c${syl.id}_0_am`]: '1', [`th_c${syl.id}_0_pm`]: '1', [`th_c${syl.id}_2_am`]: 'a',
       [`th_freq${syl.id}`]: '3', [`th_fdeb${syl.id}`]: dim, [`th_max${syl.id}`]: '4', [`th_actif${syl.id}`]: '1' }, { cookie });
     const sy = S2.therapeutes(db2).find((t) => t.nom === 'Sylvie Roy');
-    assert.deepStrictEqual(sy.creneaux, ['0am', '0pm']); assert.deepStrictEqual(sy.appel, ['2am']); assert.strictEqual(sy.fds_freq, 3);
+    assert.deepStrictEqual(sy.creneaux, ['0am', '0pm']); assert.deepStrictEqual(sy.appel, ['2am']); assert.strictEqual(sy.rythme[0].freq, 3);
     const present = (d) => !!S2.dispo(db2, d).find((t) => t.nom === 'Sylvie Roy');
     assert.ok(present(dim)); assert.ok(!present(L.addDays(dim, 7))); assert.ok(!present(L.addDays(dim, 14))); assert.ok(present(L.addDays(dim, 21)));
     let mar = L.addDays(L.today(), 1); while (L.weekday(mar) !== 2) mar = L.addDays(mar, 1);
@@ -239,6 +239,16 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
     assert.strictEqual(dpS.moment, 'AM sur appel'); assert.ok(dpS.surAppel);
     html = await (await fetch(`${base}/equipe/reglages`, { headers: { cookie } })).text();
     assert.ok(html.includes(`name="th_c${syl.id}_2_am"`) && html.includes('>Appel<') && html.includes('1 sur 3'));
+    // Samedis 1 sur 2 et dimanches 1 sur 3, chacun avec sa date
+    let sam = L.addDays(L.today(), 1); while (L.weekday(sam) !== 6) sam = L.addDays(sam, 1);
+    const dim2 = L.addDays(sam, 8);
+    r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${syl.id}`]: 'Sylvie Roy', [`th_c${syl.id}_0_am`]: '1', [`th_c${syl.id}_6_pm`]: '1',
+      [`th_r${syl.id}_6_freq`]: '2', [`th_r${syl.id}_6_deb`]: sam, [`th_r${syl.id}_0_freq`]: '3', [`th_r${syl.id}_0_deb`]: dim2, [`th_max${syl.id}`]: '4', [`th_actif${syl.id}`]: '1' }, { cookie });
+    assert.ok(present(sam) && !present(L.addDays(sam, 7)) && present(L.addDays(sam, 14)), 'samedi 1 sur 2');
+    assert.ok(!present(L.addDays(sam, 1)), 'pas le dimanche de la même fin de semaine');
+    assert.ok(present(dim2) && !present(L.addDays(dim2, 7)) && !present(L.addDays(dim2, 14)) && present(L.addDays(dim2, 21)), 'dimanche 1 sur 3');
+    html = await (await fetch(`${base}/equipe/reglages`, { headers: { cookie } })).text();
+    assert.ok(html.includes(`name="th_r${syl.id}_6_freq"`) && html.includes('Samedis') && html.includes('Dimanches'));
     // plusieurs nouvelles thérapeutes et espaces d'un coup
     assert.ok(html.includes('+ Ajouter une thérapeute') && html.includes('+ Ajouter un espace'));
     assert.ok(html.includes('i.name.replace(/_\\d+'), 'regex du bouton +');

@@ -614,7 +614,7 @@ function createApp(db) {
         <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Pour chaque jour : AM (avant-midi) en haut, PM (après-midi) en bas. « Oui » = disponible ; « Appel » = sur appel (elle ne se déplace que si on l'appelle). Fins de semaine : « 1 sur 2 » ou « 1 sur 3 » à compter de la date indiquée (sa première fin de semaine de travail).</p>
         <div class="therapeutes">${S.therapeutes(db, true).map((t) => carteTherapeute({
           nom: `th_nom${t.id}`, valeurNom: t.nom, creneau: (i, m) => `th_c${t.id}_${i}_${m}`, val: (i, m) => (t.creneaux.includes(i + m) ? '1' : t.appel.includes(i + m) ? 'a' : ''),
-          freq: `th_freq${t.id}`, deb: `th_fdeb${t.id}`, vFreq: t.fds_freq, vDeb: t.fds_debut, max: `th_max${t.id}`, vMax: t.max_par_jour, actif: `th_actif${t.id}`, vActif: t.actif })).join('')}
+          rythme: (d, champ) => `th_r${t.id}_${d}_${champ}`, vRythme: t.rythme, max: `th_max${t.id}`, vMax: t.max_par_jour, actif: `th_actif${t.id}`, vActif: t.actif })).join('')}
         ${ligneNouvelleTherapeute(0)}</div>
         <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-th')">+ Ajouter une thérapeute</button>
         <h2 style="margin-top:24px">Menu</h2><p class="muted">Un choix par ligne.</p>
@@ -630,7 +630,7 @@ function createApp(db) {
 
   function ligneNouvelleTherapeute(k) {
     return carteTherapeute({ cls: 'nouv-th', nom: `th_nouveau_${k}`, valeurNom: '', placeholder: 'Nom de la nouvelle thérapeute', creneau: (i, m) => `thn_${k}_${i}${m}`, val: () => '',
-      freq: `th_freqn_${k}`, deb: `th_fdebn_${k}`, vFreq: 1, vDeb: '', max: `th_maxn_${k}`, vMax: 4 });
+      rythme: (d, champ) => `thr_${k}_${d}_${champ}`, vRythme: { 6: { freq: 1 }, 0: { freq: 1 } }, max: `th_maxn_${k}`, vMax: 4 });
   }
   // Une carte par thérapeute : nom en grand, puis chaque jour avec AM en haut et PM en bas
   function carteTherapeute(c) {
@@ -640,7 +640,7 @@ function createApp(db) {
         <span class="th-m">AM</span>${choixCreneau(c.creneau(i, 'am'), c.val(i, 'am'), `${j} avant-midi`)}
         <span class="th-m">PM</span>${choixCreneau(c.creneau(i, 'pm'), c.val(i, 'pm'), `${j} après-midi`)}</div>`).join('')}</div>
       <div class="th-bas">
-        <div><label>Fins de semaine</label>${choixFds(c.freq, c.deb, c.vFreq, c.vDeb)}</div>
+        ${[[6, 'Samedis'], [0, 'Dimanches']].map(([d, nom]) => `<div><label>${nom}</label>${choixFds(c.rythme(d, 'freq'), c.rythme(d, 'deb'), c.vRythme[d].freq, c.vRythme[d].debut)}</div>`).join('')}
         <div><label>Maximum de soins par jour</label><input type="number" min="1" max="12" name="${c.max}" value="${c.vMax}" style="width:100px"></div>
         ${c.actif ? `<div><label><input type="checkbox" name="${c.actif}" value="1" ${c.vActif ? 'checked' : ''}>Active</label></div>` : ''}
       </div></div>`;
@@ -649,7 +649,7 @@ function createApp(db) {
     return `<select name="${nom}" title="${esc(titre)}" class="th-sel">${[['', '—'], ['1', 'Oui'], ['a', 'Appel']].map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
   }
   function choixFds(nomF, nomD, freq, debut) {
-    return `<select name="${nomF}" style="width:auto">${[[1, 'Toutes'], [2, '1 sur 2'], [3, '1 sur 3'], [4, '1 sur 4']].map(([v, t]) => `<option value="${v}" ${v === freq ? 'selected' : ''}>${t}</option>`).join('')}</select> <span class="muted">à compter du</span> <input type="date" name="${nomD}" value="${esc(debut || '')}" title="Première fin de semaine de travail" style="width:auto">`;
+    return `<select name="${nomF}" style="width:auto">${[[1, 'Chaque semaine'], [2, '1 sur 2'], [3, '1 sur 3'], [4, '1 sur 4']].map(([v, t]) => `<option value="${v}" ${v === freq ? 'selected' : ''}>${t}</option>`).join('')}</select> <span class="muted">à compter du</span> <input type="date" name="${nomD}" value="${esc(debut || '')}" title="Première fin de semaine de travail" style="width:auto">`;
   }
 
   // Cases AM/PM du formulaire → { creneaux: ["2am", ...], jours: [2, ...] }
@@ -657,6 +657,16 @@ function createApp(db) {
     const creneaux = [], appel = [];
     for (let i = 0; i < 7; i++) for (const m of S.MOMENTS) { const v = coche(i, m); if (v === 'a') appel.push(i + m); else if (v) creneaux.push(i + m); }
     return { creneaux, appel, jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => [...creneaux, ...appel].some((c) => c === i + 'am' || c === i + 'pm')) };
+  }
+  // Samedis et dimanches, chacun son rythme ; « commun » = ancienne forme (un seul rythme pour les deux)
+  function rythmeForm(champ, commun, actuel) {
+    const out = {};
+    for (const d of [6, 0]) {
+      if (champ(d, 'freq') !== undefined) out[d] = fdsForm(champ(d, 'freq'), champ(d, 'deb'));
+      else if (commun) out[d] = commun;
+      else out[d] = actuel ? actuel[d] : { freq: 1, debut: null };
+    }
+    return out;
   }
   const fdsForm = (freq, debut) => ({ freq: Math.min(8, Math.max(1, Number(freq) || 1)), debut: /^\d{4}-\d{2}-\d{2}$/.test(debut || '') ? debut : null });
 
@@ -677,20 +687,19 @@ function createApp(db) {
     for (const t of S.therapeutes(db, true)) {
       if (f['th_nom' + t.id] === undefined) continue;
       const cr = creneauxForm((i, m) => f[`th_c${t.id}_${i}_${m}`] || f[`th_j${t.id}_${i}`]);
-      const fd = f['th_freq' + t.id] === undefined ? { freq: t.fds_freq, debut: t.fds_debut } : fdsForm(f['th_freq' + t.id], f['th_fdeb' + t.id]);
-      db.prepare('UPDATE therapeutes SET nom = ?, jours = ?, creneaux = ?, appel = ?, fds_freq = ?, fds_debut = ?, max_par_jour = ?, actif = ? WHERE id = ?').run(
-        (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), fd.freq, fd.debut,
+      const ry = rythmeForm((d, champ) => f[`th_r${t.id}_${d}_${champ}`], f['th_freq' + t.id] !== undefined ? fdsForm(f['th_freq' + t.id], f['th_fdeb' + t.id]) : null, t.rythme);
+      db.prepare('UPDATE therapeutes SET nom = ?, jours = ?, creneaux = ?, appel = ?, rythme = ?, max_par_jour = ?, actif = ? WHERE id = ?').run(
+        (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), JSON.stringify(ry),
         int(f['th_max' + t.id], t.max_par_jour), f['th_actif' + t.id] ? 1 : 0, t.id);
     }
     // Nouvelles thérapeutes : autant de lignes que voulu (th_nouveau_0, _1, …) ; th_nouveau = ancienne forme
     const nouvelles = [];
     if ((f.th_nouveau || '').trim()) nouvelles.push({ nom: f.th_nouveau, coche: (i, m) => f[`th_cn_${i}_${m}`] || f['th_jn_' + i], max: f.th_maxn });
-    for (let k = 0; k < 50; k++) if ((f['th_nouveau_' + k] || '').trim()) nouvelles.push({ nom: f['th_nouveau_' + k], coche: (i, m) => f[`thn_${k}_${i}${m}`], max: f['th_maxn_' + k], fd: fdsForm(f['th_freqn_' + k], f['th_fdebn_' + k]) });
+    for (let k = 0; k < 50; k++) if ((f['th_nouveau_' + k] || '').trim()) nouvelles.push({ nom: f['th_nouveau_' + k], coche: (i, m) => f[`thn_${k}_${i}${m}`], max: f['th_maxn_' + k], ry: rythmeForm((d, champ) => f[`thr_${k}_${d}_${champ}`]) });
     for (const n of nouvelles) {
       const cr = creneauxForm(n.coche);
-      const fd = n.fd || { freq: 1, debut: null };
-      db.prepare('INSERT INTO therapeutes (nom, jours, creneaux, appel, fds_freq, fds_debut, max_par_jour) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-        n.nom.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), fd.freq, fd.debut, int(n.max, 4));
+      db.prepare('INSERT INTO therapeutes (nom, jours, creneaux, appel, rythme, max_par_jour) VALUES (?, ?, ?, ?, ?, ?)').run(
+        n.nom.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), JSON.stringify(cr.appel), JSON.stringify(n.ry || rythmeForm(() => undefined)), int(n.max, 4));
     }
     for (const k of ['esp_nouveau', ...Array.from({ length: 50 }, (_, i) => 'esp_nouveau_' + i)])
       if ((f[k] || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f[k].trim());

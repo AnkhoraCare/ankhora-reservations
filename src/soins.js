@@ -27,6 +27,8 @@ function init(db) {
   try { db.exec("ALTER TABLE therapeutes ADD COLUMN appel TEXT NOT NULL DEFAULT '[]'"); } catch (_) { /* existe déjà */ }
   try { db.exec('ALTER TABLE therapeutes ADD COLUMN fds_freq INTEGER NOT NULL DEFAULT 1'); } catch (_) { /* existe déjà */ }
   try { db.exec('ALTER TABLE therapeutes ADD COLUMN fds_debut TEXT'); } catch (_) { /* existe déjà */ }
+  // Rythme par jour de fin de semaine : {"6": {"freq": 3, "debut": "2026-12-12"}, "0": {...}} (6 = samedi, 0 = dimanche)
+  try { db.exec('ALTER TABLE therapeutes ADD COLUMN rythme TEXT'); } catch (_) { /* existe déjà */ }
   // Équipe d'Ankhora (Valérie, 5 déc. 2026) : ajoutées une seule fois, sans disponibilités (à cocher dans Réglages)
   const existe = db.prepare('SELECT COUNT(*) n FROM therapeutes WHERE lower(nom) LIKE ?');
   const ajout = db.prepare("INSERT INTO therapeutes (nom, jours, max_par_jour, creneaux) VALUES (?, '[]', 4, '[]')");
@@ -51,7 +53,11 @@ function therapeutes(db, tous = false) {
       const creneaux = creneauxDe(t);
       let appel = [];
       try { appel = JSON.parse(t.appel || '[]'); } catch (_) { appel = []; }
-      return { ...t, creneaux, appel, fds_freq: Math.max(1, Number(t.fds_freq) || 1), jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => [...creneaux, ...appel].some((c) => c === i + 'am' || c === i + 'pm')) };
+      let rythme = null;
+      try { rythme = t.rythme ? JSON.parse(t.rythme) : null; } catch (_) { rythme = null; }
+      if (!rythme) { const r1 = { freq: Math.max(1, Number(t.fds_freq) || 1), debut: t.fds_debut || null }; rythme = { 6: r1, 0: r1 }; }
+      for (const d of [6, 0]) rythme[d] = { freq: Math.max(1, Number((rythme[d] || {}).freq) || 1), debut: (rythme[d] || {}).debut || null };
+      return { ...t, creneaux, appel, rythme, fds_freq: Math.max(1, Number(t.fds_freq) || 1), jours: [0, 1, 2, 3, 4, 5, 6].filter((i) => [...creneaux, ...appel].some((c) => c === i + 'am' || c === i + 'pm')) };
     });
 }
 
@@ -82,13 +88,14 @@ function dispo(db, date) {
   });
 }
 
-/** Samedi et dimanche : une fin de semaine sur fds_freq, à compter de la fin de semaine de fds_debut */
+/** Samedi et dimanche, chacun à son rythme : 1 sur freq, à compter de sa date de début */
 function finDeSemaineOk(t, date) {
   const wd = L.weekday(date);
-  if ((wd !== 0 && wd !== 6) || t.fds_freq <= 1 || !t.fds_debut) return true;
-  const samedi = (d) => { const w = L.weekday(d); return L.addDays(d, w === 0 ? -1 : 6 - w); };
-  const semaines = Math.round((Date.parse(samedi(date)) - Date.parse(samedi(t.fds_debut))) / (7 * 864e5));
-  return ((semaines % t.fds_freq) + t.fds_freq) % t.fds_freq === 0;
+  if (wd !== 0 && wd !== 6) return true;
+  const r = (t.rythme || {})[wd] || { freq: t.fds_freq || 1, debut: t.fds_debut };
+  if (!r.freq || r.freq <= 1 || !r.debut) return true;
+  const semaines = Math.round((Date.parse(date) - Date.parse(r.debut)) / (7 * 864e5));
+  return ((semaines % r.freq) + r.freq) % r.freq === 0;
 }
 
 function capaciteJour(db, date) {
