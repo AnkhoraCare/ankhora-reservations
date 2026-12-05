@@ -563,7 +563,15 @@ function createApp(db) {
       if (p === '/') return redirect(res, '/reserver');
 
       // Client
-      if (p === '/reserver' && req.method === 'GET') return send(res, 200, formCommande());
+      if (p === '/reserver' && req.method === 'GET') {
+        // Lien d'un courriel : /reserver?commande=CL2475&courriel=x@y.ca (même vérification que le formulaire)
+        const v = { commande: url.searchParams.get('commande') || '', courriel: url.searchParams.get('courriel') || '' };
+        if (v.commande && v.courriel) {
+          const cmd = AC.trouver(db, v.commande, v.courriel);
+          if (cmd && !cmd.carte && !cmd.echu) return redirect(res, '/reserver/commande?t=' + newToken(cmd));
+        }
+        return send(res, 200, formCommande(null, v));
+      }
       if (/^\/img\/[a-z0-9-]+\.jpg$/.test(p)) {
         const f = require('path').join(__dirname, '..', 'public', p);
         if (!fs.existsSync(f)) return send(res, 404, 'Introuvable');

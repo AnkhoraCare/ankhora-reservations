@@ -68,7 +68,7 @@ function trouver(db, num, ident, sansIdent, { achatId = null } = {}) {
   } else if (!sansIdent) {
     const id = String(ident || '').trim().toLowerCase();
     const tel = chiffres(id);
-    rows = rows.filter((r) => (r.courriel && id && r.courriel === id) || (tel.length >= 7 && r.telephone && chiffres(r.telephone).endsWith(tel.slice(-7))));
+    rows = rows.filter((r) => (r.courriel && id && r.courriel.trim().toLowerCase() === id) || (tel.length >= 7 && r.telephone && chiffres(r.telephone).endsWith(tel.slice(-7))));
     if (!rows.length) return null;
   }
   const auj = L.today();

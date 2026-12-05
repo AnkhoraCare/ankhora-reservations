@@ -376,6 +376,10 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   html = await (await fetch(`${base}/reserver/date?t=${te}&l=0`)).text();
   assert.ok(html.includes('au plus tard'), 'date limite affichée');
   assert.ok(!(html.match(/name="date" value="(\d{4}-\d{2}-\d{2})"/g) || []).some((v) => v.slice(-11, -1) > ech), 'aucune date après l’échéance');
+  r = await fetch(`${base}/reserver?commande=AK0901&courriel=MARIE@x.ca`, { redirect: 'manual' });
+  assert.strictEqual(r.status, 303, 'lien du courriel : ouvre le parcours');
+  r = await fetch(`${base}/reserver?commande=AK0901&courriel=autre@x.ca`, { redirect: 'manual' });
+  assert.strictEqual(r.status, 200, 'mauvais courriel : formulaire');
   r = await post('/reserver/confirmer', { t: te, l: '0', date: '2099-01-01', etat: 'Calme & Régulation' });
   assert.strictEqual(r.status, 400, 'date après l’échéance refusée');
 
