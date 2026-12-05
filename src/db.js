@@ -73,6 +73,24 @@ function open(file) {
       cree_le TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS jours (
       date TEXT PRIMARY KEY, bloque INTEGER NOT NULL DEFAULT 0, note TEXT);
+    CREATE TABLE IF NOT EXISTS achats (
+      id INTEGER PRIMARY KEY,
+      cle TEXT NOT NULL UNIQUE,        -- identifiant stable (évite les doublons à chaque import ou synchro)
+      source TEXT NOT NULL,            -- ancien | carbon | ankhora | equipe
+      numero TEXT NOT NULL,            -- CL2545, AK0003, AK1001, IDO-ESSENTIEL4…
+      groupe TEXT,                     -- corporatif, promo…
+      nom TEXT, courriel TEXT, telephone TEXT,
+      libelle TEXT,                    -- ce qui a été acheté, tel quel
+      produit TEXT,                    -- produit du tableau (compte des places)
+      handle TEXT, variante TEXT, etat TEXT,
+      quantite INTEGER NOT NULL DEFAULT 1,
+      utilise INTEGER NOT NULL DEFAULT 0, -- visites déjà faites avant le système
+      montant REAL, date_achat TEXT, echeance TEXT,
+      statut TEXT NOT NULL DEFAULT 'actif', -- actif | rabais | expire | annule
+      ligne_id TEXT NOT NULL,          -- lien avec reservations.ligne_id
+      note TEXT,
+      maj_le TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_achats_num ON achats(numero);
     CREATE INDEX IF NOT EXISTS idx_res_date ON reservations(date, statut);
     CREATE INDEX IF NOT EXISTS idx_res_ligne ON reservations(ligne_id, statut);
   `);

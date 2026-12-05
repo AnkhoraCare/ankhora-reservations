@@ -6,39 +6,42 @@ const API_VERSION = '2025-10';
 // Deux façons de se connecter :
 // 1. App du Dev Dashboard (recommandé) : SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET (jeton renouvelé toutes les 24 h)
 // 2. Ancien jeton fixe : SHOPIFY_ADMIN_TOKEN
-function configured() {
-  const e = process.env;
-  for (const k of ['SHOPIFY_SHOP', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET', 'SHOPIFY_ADMIN_TOKEN']) if (e[k]) e[k] = e[k].trim();
-  return Boolean(e.SHOPIFY_SHOP && (e.SHOPIFY_ADMIN_TOKEN || (e.SHOPIFY_CLIENT_ID && e.SHOPIFY_CLIENT_SECRET)));
+/** Connexion à une boutique. Préfixe SHOPIFY (Ankhora) ou CL_SHOPIFY (Carbon Living). */
+function client(prefix) {
+  const v = (k) => (process.env[`${prefix}_${k}`] || '').trim();
+  const configured = () => Boolean(v('SHOP') && (v('ADMIN_TOKEN') || (v('CLIENT_ID') && v('CLIENT_SECRET'))));
+  let cache = { token: null, exp: 0 };
+  async function token() {
+    if (!(v('CLIENT_ID') && v('CLIENT_SECRET'))) return v('ADMIN_TOKEN');
+    if (cache.token && cache.exp > Date.now() + 60e3) return cache.token;
+    const res = await fetch(`https://${v('SHOP')}/admin/oauth/access_token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: v('CLIENT_ID'), client_secret: v('CLIENT_SECRET') }),
+    });
+    if (!res.ok) throw new Error(`Jeton Shopify refusé (${res.status}) : ${(await res.text()).slice(0, 200)}`);
+    const j = await res.json();
+    cache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+    return cache.token;
+  }
+  async function gql(query, variables) {
+    const res = await fetch(`https://${v('SHOP')}/admin/api/${API_VERSION}/graphql.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await token() },
+      body: JSON.stringify({ query, variables }),
+    });
+    if (!res.ok) throw new Error(`Shopify ${res.status}`);
+    const j = await res.json();
+    if (j.errors) throw new Error(JSON.stringify(j.errors).slice(0, 300));
+    return j.data;
+  }
+  return { configured, gql, prefix };
 }
 
-let cache = { token: null, exp: 0 };
-async function token() {
-  const e = process.env;
-  if (!(e.SHOPIFY_CLIENT_ID && e.SHOPIFY_CLIENT_SECRET)) return e.SHOPIFY_ADMIN_TOKEN;
-  if (cache.token && cache.exp > Date.now() + 60e3) return cache.token;
-  const res = await fetch(`https://${e.SHOPIFY_SHOP}/admin/oauth/access_token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: e.SHOPIFY_CLIENT_ID, client_secret: e.SHOPIFY_CLIENT_SECRET }),
-  });
-  if (!res.ok) throw new Error(`Jeton Shopify refusé (${res.status}) : ${(await res.text()).slice(0, 200)}`);
-  const j = await res.json();
-  cache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
-  return cache.token;
-}
-
-async function gql(query, variables) {
-  const res = await fetch(`https://${process.env.SHOPIFY_SHOP}/admin/api/${API_VERSION}/graphql.json`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await token() },
-    body: JSON.stringify({ query, variables }),
-  });
-  if (!res.ok) throw new Error(`Shopify ${res.status}`);
-  const j = await res.json();
-  if (j.errors) throw new Error(JSON.stringify(j.errors).slice(0, 300));
-  return j.data;
-}
+const ankhora = client('SHOPIFY');
+const carbon = client('CL_SHOPIFY');
+const configured = () => ankhora.configured();
+const gql = (q, vars) => ankhora.gql(q, vars);
 
 function normaliserNumero(s) {
   const t = String(s || '').trim().toUpperCase().replace(/^#/, '').replace(/\s+/g, '');
@@ -88,4 +91,4 @@ async function chercherCommandes(texte) {
   });
 }
 
-module.exports = { gql, configured, trouverCommande, normaliserNumero, chercherCommandes };
+module.exports = { gql, configured, trouverCommande, normaliserNumero, chercherCommandes, ankhora, carbon };

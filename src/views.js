@@ -22,6 +22,16 @@ h1{font-size:clamp(32px,5vw,48px)}h2{font-size:26px}h3{font-size:20px}
 .cherche input::placeholder{color:#9C9087}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .res-sec{margin-top:36px}
+.filtres{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}
+.filtres a{border:1px solid var(--l);background:#fff;padding:8px 14px;font-size:13px;letter-spacing:.06em;text-decoration:none;color:var(--b)}
+.filtres a.on{background:var(--c);color:#fff;border-color:var(--c)}
+.filtres a b{font-weight:600;margin-left:6px}
+.st{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.06em;padding:3px 8px;border:1px solid var(--l);white-space:nowrap}
+.st--a_reserver{border-color:var(--e);color:#8A4A22;background:#FBF1EA}.st--reserve{border-color:#7FA58A;color:#2F5D3D;background:#EEF5F0}
+.st--rabais{border-color:#B9A6D6;color:#4E3A73;background:#F4F0FA}.st--expire,.st--annule{color:var(--st);background:#F3EFEA}
+details.gerer summary{cursor:pointer;font-size:13px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;color:var(--c)}
+details.gerer form{margin-top:10px;display:grid;gap:8px;min-width:220px}
+.map{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}.tscroll table{min-width:640px}
 @media (max-width:700px){.cherche{order:3;max-width:none;flex-basis:100%}}
 .wrap{max-width:980px;margin:0 auto;padding:36px 20px 64px}
@@ -163,7 +173,7 @@ ${steps}<main class="wrap">${body}</main>
 </body></html>`;
   }
   const nav = equipe
-    ? `<form class="cherche" method="get" action="/equipe/recherche" role="search"><label for="q" class="sr">Rechercher</label><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="q" name="q" type="search" placeholder="Commande, nom, courriel, téléphone" autocomplete="off"></form><nav><a href="/equipe">Journée</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
+    ? `<form class="cherche" method="get" action="/equipe/recherche" role="search"><label for="q" class="sr">Rechercher</label><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="q" name="q" type="search" placeholder="Commande, nom, courriel, téléphone" autocomplete="off"></form><nav><a href="/equipe">Journée</a><a href="/equipe/achats">Base de données</a><a href="/equipe/soins">Soins</a><a href="/equipe/cuisine">Cuisine</a><a href="/equipe/reglages">Réglages</a><a href="/equipe/deconnexion">Quitter</a></nav>`
     : `<nav><a href="https://ankhora.care">ankhora.care</a></nav>`;
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Ankhora</title><meta name="robots" content="noindex">

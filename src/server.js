@@ -10,6 +10,8 @@ const shopify = require('./shopify');
 const R = require('./repas');
 const S = require('./soins');
 const A = require('./avis');
+const AC = require('./achats');
+const X = require('./xlsx');
 const ADDONS = { soin: 'ankhora-soin', nuit: 'ankhora-nuit' };
 const { esc, page, photo, photoEtat } = require('./views');
 
@@ -57,10 +59,99 @@ function createApp(db) {
     res.end(html);
   }
   function redirect(res, to, headers = {}) { res.writeHead(303, { Location: to, ...headers }); res.end(); }
-  async function body(req) {
+  async function body(req, max = 1e5) {
     let s = '';
-    for await (const c of req) { s += c; if (s.length > 1e5) throw new Error('trop long'); }
+    for await (const c of req) { s += c; if (s.length > max) throw new Error('trop long'); }
     return Object.fromEntries(new URLSearchParams(s));
+  }
+
+  // ---------- Base de données des achats ----------
+  const synchro = { carbon: null, ankhora: null };
+  const imports = new Map();
+
+  const pillSource = (src) => `<span class="pill">${esc(AC.SOURCES[src] || src)}</span>`;
+  function ligneAchat(r, retour) {
+    const resv = r.reservations.map((x) => `<a href="/equipe?date=${x.date}">${esc(L.longDate(x.date))}</a>`).join('<br>');
+    const lien = `/r?c=${encodeURIComponent(r.numero)}&s=${signatureLien(r.numero)}`;
+    return `<tr>
+      <td><b>${esc(r.numero)}</b><br>${pillSource(r.source)}${r.groupe ? `<br><span class="pill pill--e">${esc(r.groupe)}</span>` : ''}</td>
+      <td><b>${esc(r.nom || '—')}</b><br><span class="muted">${esc(r.telephone || '')} ${esc(r.courriel || '')}</span></td>
+      <td>${esc(r.libelle || r.produit_nom || '')}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}${r.montant != null ? `<br><span class="muted">${r.montant.toFixed(2).replace('.', ',')} $${r.date_achat ? ' · ' + esc(r.date_achat) : ''}</span>` : r.date_achat ? `<br><span class="muted">${esc(r.date_achat)}</span>` : ''}</td>
+      <td>${r.quantite - r.reste} / ${r.quantite}${r.utilise ? `<br><span class="muted">${r.utilise} déjà fait${r.utilise > 1 ? 's' : ''}</span>` : ''}${resv ? '<br>' + resv : ''}</td>
+      <td><span class="st st--${r.etape}">${esc(AC.ETAPES[r.etape])}</span>${r.echeance ? `<br><span class="muted">jusqu’au ${esc(r.echeance)}</span>` : ''}${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ''}</td>
+      <td>${r.etape === 'a_reserver' ? `<a class="btn btn--line btn--sm" href="${lien}" target="_blank">Réserver</a>` : ''}
+        <details class="gerer"><summary>Gérer</summary><form method="post" action="/equipe/achats/modifier">
+          <input type="hidden" name="id" value="${r.id}"><input type="hidden" name="retour" value="${esc(retour)}">
+          <label>Statut<select name="statut">${Object.entries(AC.STATUTS).map(([k, v]) => `<option value="${k}"${k === r.statut ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+          <label>Échéance<input type="date" name="echeance" value="${esc(r.echeance || '')}"></label>
+          <label>Note<input name="note" value="${esc(r.note || '')}"></label>
+          <button class="btn btn--sm">Enregistrer</button></form></details></td></tr>`;
+  }
+  function tableAchats(rows, retour) {
+    return `<div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th>Réservé</th><th>Statut</th><th></th></tr></thead><tbody>${rows.map((r) => ligneAchat(r, retour)).join('')}</tbody></table></div>`;
+  }
+  function pageAchats(q, etape, source, ok) {
+    const { rows, compte, total } = AC.lister(db, { q, etape, source });
+    const lienF = (e) => `/equipe/achats?${new URLSearchParams({ ...(q ? { q } : {}), ...(source ? { source } : {}), ...(e ? { etape: e } : {}) })}`;
+    const sync = (k, label, cl) => cl.configured()
+      ? `<li>${label} : ${synchro[k] ? (synchro[k].err ? `<span class="err">erreur — ${esc(synchro[k].err)}</span>` : `à jour (${esc(synchro[k].quand)}, ${synchro[k].n} lignes lues)`) : 'en attente de la première synchro'}</li>`
+      : `<li>${label} : <span class="muted">pas encore branché</span></li>`;
+    const retour = lienF(etape);
+    return page('Base de données', `
+      <p class="lbl">Base de données</p><h1>Tout ce qui a été acheté</h1>
+      <p class="muted">L’ancien stock, la promo des fêtes sur Carbon Living et les commandes ankhora.care, au même endroit.</p>
+      ${ok ? `<p class="ok">${esc(ok)}</p>` : ''}
+      <form method="get" action="/equipe/achats" class="card" style="display:flex;gap:10px;flex-wrap:wrap">
+        <input name="q" type="search" value="${esc(q)}" placeholder="Commande (CL, AK, IDO…), nom, courriel, téléphone, groupe" style="flex:1;min-width:220px">
+        <select name="source"><option value="">Toutes les sources</option>${Object.entries(AC.SOURCES).map(([k, v]) => `<option value="${k}"${k === source ? ' selected' : ''}>${v}</option>`).join('')}</select>
+        ${etape ? `<input type="hidden" name="etape" value="${esc(etape)}">` : ''}<button class="btn">Rechercher</button></form>
+      <div class="filtres"><a href="${lienF('')}" class="${etape ? '' : 'on'}">Tous<b>${total}</b></a>${Object.entries(AC.ETAPES).map(([k, v]) => `<a href="${lienF(k)}" class="${etape === k ? 'on' : ''}">${v}<b>${compte[k]}</b></a>`).join('')}</div>
+      ${rows.length ? tableAchats(rows.slice(0, 400), retour) + (rows.length > 400 ? `<p class="muted">${rows.length - 400} autres : précisez la recherche.</p>` : '') : '<p class="muted">Rien à afficher.</p>'}
+      <div class="card res-sec"><p class="lbl">Alimenter la base</p>
+        <p><a class="btn" href="/equipe/achats/importer">Importer un fichier Excel</a></p>
+        <form method="post" action="/equipe/achats/synchro"><button class="btn btn--line">Synchroniser Shopify maintenant</button></form>
+        <ul class="muted">${sync('carbon', 'Carbon Living', shopify.carbon)}${sync('ankhora', 'ankhora.care', shopify.ankhora)}</ul>
+        <p class="muted">La synchronisation se fait aussi toute seule aux 15 minutes.</p></div>`, { equipe: true });
+  }
+  async function synchroniser() {
+    const quand = new Date().toLocaleString('fr-CA', { timeZone: L.TZ, dateStyle: 'short', timeStyle: 'short' });
+    for (const [k, cl] of [['carbon', shopify.carbon], ['ankhora', shopify.ankhora]]) {
+      if (!cl.configured()) continue;
+      try { synchro[k] = { quand, n: await AC.synchroniser(db, cl, k, process.env.SYNCHRO_DEPUIS || '2026-11-01') }; }
+      catch (e) { console.error('synchro', k, e.message); synchro[k] = { quand, err: e.message.slice(0, 160) }; }
+    }
+  }
+  function pageImport(tok, err) {
+    const im = tok && imports.get(tok);
+    if (!im) {
+      return page('Importer', `<p class="lbl">Base de données</p><h1>Importer un fichier Excel</h1>
+        ${err ? `<p class="err">${esc(err)}</p>` : ''}
+        <form method="post" action="/equipe/achats/importer" class="card" id="fimp">
+          <p>Choisissez le fichier (.xlsx ou .csv). La première ligne doit contenir les titres des colonnes. Rien n’est enregistré avant votre confirmation.</p>
+          <input type="file" id="fichier" accept=".xlsx,.csv" required><input type="hidden" name="nom"><input type="hidden" name="donnees">
+          <button class="btn">Voir l’aperçu</button></form>
+        <script>document.getElementById('fimp').addEventListener('submit',function(e){e.preventDefault();var f=document.getElementById('fichier').files[0];if(!f)return;var r=new FileReader();r.onload=function(){var b=new Uint8Array(r.result),s='';for(var i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));var fm=e.target;fm.nom.value=f.name;fm.donnees.value=btoa(s);fm.submit();};r.readAsArrayBuffer(f);});</script>`, { equipe: true });
+    }
+    const { achats, erreurs } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance, creer: false });
+    const opts = (k) => `<option value="">— aucune —</option>` + im.entetes.map((h, i) => `<option value="${i}"${String(im.map[k]) === String(i) ? ' selected' : ''}>${esc(h || 'Colonne ' + (i + 1))}</option>`).join('');
+    const deja = new Set(db.prepare('SELECT cle FROM achats').all().map((x) => x.cle));
+    const nouveaux = achats.filter((a) => !deja.has(a.cle)).length;
+    const prod = {}; for (const a of achats) prod[a.libelle] = (prod[a.libelle] || 0) + 1;
+    return page('Importer', `<p class="lbl">Base de données · ${esc(im.nom)}</p><h1>Aperçu de l’import</h1>
+      ${err ? `<p class="err">${esc(err)}</p>` : ''}
+      <form method="post" action="/equipe/achats/importer/confirmer" class="card"><input type="hidden" name="t" value="${tok}">
+        <p class="lbl">Quelle colonne correspond à quoi</p>
+        <div class="map">${AC.CHAMPS.map(([k, label]) => `<label>${label}<select name="m_${k}">${opts(k)}</select></label>`).join('')}
+          <label>Échéance pour tous (si vide dans le fichier)<input type="date" name="echeance" value="${esc(im.echeance || '')}"></label></div>
+        <p><button class="btn btn--line" formaction="/equipe/achats/importer/apercu">Mettre à jour l’aperçu</button></p>
+        <p><b>${achats.length}</b> lignes d’achat (${nouveaux} nouvelles, ${achats.length - nouveaux} déjà dans la base, mises à jour)${erreurs.length ? `, <b>${erreurs.length}</b> ignorées` : ''}.</p>
+        ${erreurs.length ? `<details><summary>Lignes ignorées</summary><ul class="muted">${erreurs.slice(0, 50).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+        <p class="lbl">Ce qui a été acheté</p><ul class="muted">${Object.entries(prod).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<li>${esc(k)} : ${n}</li>`).join('')}</ul>
+        <div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th>Qté</th><th>Payé</th><th>Date</th></tr></thead><tbody>
+        ${achats.slice(0, 25).map((a) => `<tr><td>${esc(a.numero)}${a.groupe ? `<br><span class="pill pill--e">${esc(a.groupe)}</span>` : ''}</td><td>${esc(a.nom)}<br><span class="muted">${esc(a.telephone)} ${esc(a.courriel)}</span></td><td>${esc(a.libelle)}${a.etat ? `<br><span class="muted">${esc(a.etat)}</span>` : ''}</td><td>${esc(a.quantite)}${Number(a.utilise) ? ` (${esc(a.utilise)} fait)` : ''}</td><td>${esc(a.montant)}</td><td>${esc(a.date_achat || '')}</td></tr>`).join('')}
+        </tbody></table></div>${achats.length > 25 ? `<p class="muted">… et ${achats.length - 25} autres.</p>` : ''}
+        <p><button class="btn">Importer ${achats.length} achats</button> <a class="btn btn--line" href="/equipe/achats/importer">Choisir un autre fichier</a></p>
+      </form>`, { equipe: true });
   }
 
   // ---------- Pages client ----------
@@ -70,9 +161,9 @@ function createApp(db) {
       ${err ? `<p class="err">${esc(err)}</p>` : ''}
       <form method="post" action="/reserver" class="card">
         <p class="lbl">Votre commande</p><h3>Retrouvons votre parcours</h3>
-        <p class="muted">Entrez le numéro de votre commande (il commence par AK) et le courriel utilisé lors de l’achat. Vous les trouverez dans votre courriel de confirmation.</p>
+        <p class="muted">Entrez le numéro de votre commande (il commence par AK ou CL) et le courriel ou le téléphone donné lors de l’achat. Vous les trouverez dans votre courriel de confirmation.</p>
         <label for="c">Numéro de commande</label><input id="c" name="commande" placeholder="AK1001" value="${esc(v.commande)}" required autocomplete="off">
-        <label for="m">Courriel</label><input id="m" name="courriel" type="email" value="${esc(v.courriel)}" required autocomplete="email">
+        <label for="m">Courriel ou téléphone</label><input id="m" name="courriel" type="text" value="${esc(v.courriel)}" required autocomplete="email">
         <button class="btn">Voir mon parcours</button>
       </form>
       <p class="muted">Vous préférez parler à quelqu’un ? Appelez-nous au <a href="tel:+14503240369">${PHONE}</a>.</p>`,
@@ -448,7 +539,9 @@ function createApp(db) {
 
   // ---------- Routeur ----------
 
-  return async function handler(req, res) {
+  handler.synchroniser = synchroniser;
+  return handler;
+  async function handler(req, res) {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname.replace(/\/+$/, '') || '/';
     try {
@@ -464,12 +557,13 @@ function createApp(db) {
         return res.end(fs.readFileSync(f));
       }
       if (p === '/r') {
-        const c = shopify.normaliserNumero(url.searchParams.get('c'));
+        const c = AC.numero(url.searchParams.get('c')) || null;
         const sig = String(url.searchParams.get('s') || '').toLowerCase();
         // Partie secrète de la page d'état de commande Shopify (…/orders/<jeton>?key=…), propre à chaque commande
         const secret = (u) => { const m = String(u || '').match(/\/orders\/([A-Za-z0-9]+)(?:\/[^?#]*)?\?(?:.*&)?key=([A-Za-z0-9]+)/); return m ? m[1] + ':' + m[2] : ''; };
         const u = secret(url.searchParams.get('u'));
         const sigOk = c && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signatureLien(c)));
+        if (c && sigOk) { const loc = AC.trouver(db, c, null, true); if (loc) return redirect(res, '/reserver/commande?t=' + newToken(loc)); }
         if (!c || (!sigOk && !u) || !shopify.configured()) return send(res, 200, formCommande('Ce lien n’est plus valide. Entrez votre numéro de commande et votre courriel.', { commande: c || '' }));
         let cmd = null;
         try { cmd = await shopify.trouverCommande(c, null, true); } catch (e) { console.error(e); }
@@ -488,12 +582,15 @@ function createApp(db) {
         if (t.exp < Date.now()) { t.n = 0; t.exp = Date.now() + 15 * 60e3; }
         if (++t.n > 10) { tries.set(k, t); return send(res, 429, formCommande('Trop d’essais. Réessayez dans 15 minutes ou appelez-nous.', f)); }
         tries.set(k, t);
-        if (!shopify.configured()) return send(res, 503, formCommande(`La réservation en ligne s’ouvre bientôt. D’ici là, appelez-nous au ${PHONE}.`, f));
-        let cmd;
-        try { cmd = await shopify.trouverCommande(f.commande, f.courriel); } catch (e) {
-          console.error(e); return send(res, 502, formCommande(`Nous n’arrivons pas à vérifier votre commande en ce moment. Réessayez, ou appelez-nous au ${PHONE}.`, f));
+        // D'abord la base (ancien stock, Carbon Living, commandes déjà synchronisées), puis Shopify Ankhora en direct
+        let cmd = AC.trouver(db, f.commande, f.courriel);
+        if (!cmd && shopify.configured() && shopify.normaliserNumero(f.commande)) {
+          try { cmd = await shopify.trouverCommande(f.commande, f.courriel); } catch (e) {
+            console.error(e); return send(res, 502, formCommande(`Nous n’arrivons pas à vérifier votre commande en ce moment. Réessayez, ou appelez-nous au ${PHONE}.`, f));
+          }
         }
-        if (!cmd) return send(res, 404, formCommande('Nous ne trouvons pas cette commande avec ce courriel. Vérifiez le numéro (il commence par AK) et le courriel utilisé lors de l’achat.', f));
+        if (!cmd) return send(res, 404, formCommande('Nous ne trouvons pas cette commande avec ce courriel ou ce téléphone. Vérifiez le numéro (il commence par AK ou CL) et le courriel ou le téléphone donné lors de l’achat.', f));
+        if (cmd.echu) return send(res, 200, formCommande(`Cette commande ne peut plus être réservée en ligne. Appelez-nous au ${PHONE}, nous allons trouver une solution avec vous.`, f));
         return redirect(res, '/reserver/commande?t=' + newToken(cmd));
       }
       if (p === '/reserver/commande') {
@@ -551,6 +648,45 @@ function createApp(db) {
           const d = url.searchParams.get('date');
           return send(res, 200, pageJournee(/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : L.today(), url.searchParams.get('ok')));
         }
+        if (p === '/equipe/achats') {
+          return send(res, 200, pageAchats((url.searchParams.get('q') || '').trim(), url.searchParams.get('etape') || '', url.searchParams.get('source') || '', url.searchParams.get('ok')));
+        }
+        if (p === '/equipe/achats/modifier' && req.method === 'POST') {
+          const f = await body(req);
+          AC.changer(db, Number(f.id), f);
+          const r = String(f.retour || '');
+          return redirect(res, r.startsWith('/equipe/') ? r : '/equipe/achats');
+        }
+        if (p === '/equipe/achats/synchro' && req.method === 'POST') {
+          await synchroniser();
+          return redirect(res, '/equipe/achats?ok=' + encodeURIComponent('Synchronisation terminée.'));
+        }
+        if (p === '/equipe/achats/importer' && req.method === 'GET') return send(res, 200, pageImport(null));
+        if (p === '/equipe/achats/importer' && req.method === 'POST') {
+          let f; try { f = await body(req, 30e6); } catch { return send(res, 413, pageImport(null, 'Fichier trop gros (20 Mo maximum).')); }
+          let rows;
+          try { rows = X.lire(Buffer.from(f.donnees || '', 'base64'), f.nom); } catch (e) { return send(res, 400, pageImport(null, e.message)); }
+          rows = rows.filter((r) => r.some((c) => c));
+          if (rows.length < 2) return send(res, 400, pageImport(null, 'Le fichier est vide ou n’a pas de ligne de titres.'));
+          const tok = crypto.randomBytes(12).toString('hex');
+          for (const [k, v] of imports) if (v.exp < Date.now()) imports.delete(k);
+          imports.set(tok, { nom: f.nom || 'fichier', entetes: rows[0], rows: rows.slice(1), map: AC.deviner(rows[0]), echeance: null, exp: Date.now() + 3600e3 });
+          return send(res, 200, pageImport(tok));
+        }
+        if ((p === '/equipe/achats/importer/apercu' || p === '/equipe/achats/importer/confirmer') && req.method === 'POST') {
+          const f = await body(req);
+          const im = imports.get(f.t);
+          if (!im) return send(res, 200, pageImport(null, 'L’aperçu a expiré. Choisissez le fichier de nouveau.'));
+          im.map = Object.fromEntries(AC.CHAMPS.map(([k]) => [k, f['m_' + k] === '' || f['m_' + k] === undefined ? undefined : Number(f['m_' + k])]).filter(([, v]) => v !== undefined));
+          im.echeance = /^\d{4}-\d{2}-\d{2}$/.test(f.echeance || '') ? f.echeance : null;
+          if (p.endsWith('/apercu')) return send(res, 200, pageImport(f.t));
+          if (im.map.numero === undefined) return send(res, 400, pageImport(f.t, 'Choisissez la colonne du numéro de commande.'));
+          const { achats } = AC.preparer(db, im.rows, im.map, { echeance: im.echeance });
+          db.exec('BEGIN');
+          try { for (const a of achats) AC.enregistrer(db, a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return send(res, 500, pageImport(f.t, 'Erreur : ' + e.message)); }
+          imports.delete(f.t);
+          return redirect(res, '/equipe/achats?source=ancien&ok=' + encodeURIComponent(`${achats.length} achats importés de ${im.nom}.`));
+        }
         if (p === '/equipe/recherche') {
           const q = (url.searchParams.get('q') || '').trim();
           const res1 = L.rechercher(db, q);
@@ -559,6 +695,8 @@ function createApp(db) {
             try { cmds = await shopify.chercherCommandes(q); } catch (e) { errS = e.message; }
           }
           const dejaRes = new Set(db.prepare("SELECT DISTINCT commande FROM reservations WHERE commande IS NOT NULL AND statut = 'confirmee'").all().map((x) => x.commande));
+          const base = q.length >= 2 ? AC.lister(db, { q }).rows : [];
+          for (const b of base) dejaRes.add(b.numero);
           const nonRes = cmds.filter((c) => !c.annulee && !dejaRes.has(c.name));
           const lignes = res1.map((r) => `<tr>
             <td><a href="/equipe?date=${r.date}"><b>${esc(L.longDate(r.date))}</b></a>${r.statut === 'annulee' ? ' <span class="pill pill--e">annulée</span>' : ''}</td>
@@ -574,6 +712,7 @@ function createApp(db) {
             <form method="get" action="/equipe/recherche" class="card" style="display:flex;gap:10px;flex-wrap:wrap"><input name="q" type="search" value="${esc(q)}" placeholder="Numéro de commande, nom, prénom, courriel ou téléphone" style="flex:1;min-width:220px" autofocus><button class="btn">Rechercher</button></form>
             ${q.length < 2 ? '<p class="muted">Entrez au moins 2 caractères.</p>' : `
             <div class="res-sec"><h2>Réservations</h2>${res1.length ? `<div class="tscroll"><table><thead><tr><th>Date</th><th>Client</th><th>Parcours</th><th>Commande</th><th></th></tr></thead><tbody>${lignes}</tbody></table></div>` : '<p class="muted">Aucune réservation trouvée.</p>'}</div>
+            <div class="res-sec"><h2>Base de données des achats</h2>${base.length ? tableAchats(base, '/equipe/recherche?q=' + encodeURIComponent(q)) : '<p class="muted">Aucun achat trouvé.</p>'}</div>
             ${shopify.configured() ? `<div class="res-sec"><h2>Commandes Shopify pas encore réservées</h2>${errS ? `<p class="err">Shopify : ${esc(errS)}</p>` : nonRes.length ? `<div class="tscroll"><table><thead><tr><th>Commande</th><th>Client</th><th>Achat</th><th></th></tr></thead><tbody>${lignesC}</tbody></table></div>` : '<p class="muted">Aucune.</p>'}</div>` : ''}`}`, { equipe: true }));
         }
         if (p === '/equipe/reserver' && req.method === 'POST') {
@@ -694,7 +833,11 @@ function createApp(db) {
 if (require.main === module) {
   const db = open(DB_FILE);
   const port = Number(process.env.PORT) || 3000;
-  http.createServer(createApp(db)).listen(port, () => console.log(`Ankhora Réservations sur le port ${port}`));
+  const app = createApp(db);
+  http.createServer(app).listen(port, () => console.log(`Ankhora Réservations sur le port ${port}`));
+  // Commandes Carbon Living (promo des fêtes) et ankhora.care : dans la base aux 15 minutes
+  const tourner = () => app.synchroniser().catch((e) => console.error(e));
+  setTimeout(tourner, 5e3); setInterval(tourner, 15 * 60e3);
 }
 
 module.exports = { createApp };

@@ -1,0 +1,195 @@
+// Base des achats : ancien stock (Excel), commandes Carbon Living et commandes Ankhora, au même endroit.
+'use strict';
+const L = require('./logic');
+
+const plat = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const chiffres = (x) => String(x || '').replace(/\D/g, '');
+const numero = (x) => String(x || '').toUpperCase().replace(/^#/, '').replace(/\s+/g, '').trim();
+const slug = (x) => plat(x).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+const SOURCES = { ancien: 'Ancien stock', carbon: 'Carbon Living', ankhora: 'ankhora.care', equipe: 'Ajout équipe' };
+const STATUTS = { actif: 'Actif', rabais: 'Converti en rabais', expire: 'Échu', annule: 'Annulé' };
+
+const PARCOURS = [[/immersion/, 'ankhora-immersion'], [/\bvip\b/, 'parcours-alta-vip'], [/signature/, 'ankhora-signature'],
+  [/exploration/, 'ankhora-exploration'], [/decouverte/, 'ankhora-decouverte'], [/momentum/, 'ankhora-momentum'], [/\bliving\b/, 'ankhora-living']];
+const ETATS = [[/clarte/, 'Clarté mentale'], [/calme|regulation/, 'Calme & Régulation'], [/ancrage|equilibre|recuperation/, 'Ancrage & Équilibre'],
+  [/performance|optimisation/, 'Optimisation & Performance'], [/recharge|vitalite|energie/, 'Recharge & Vitalité']];
+
+/** Produit du tableau pour un libellé. Les anciens forfaits (Essentiel 4, Détox…) sont créés au besoin et comptent dans les places. */
+function produitPour(db, libelle, creer = true) {
+  const t = plat(libelle);
+  for (const [re, h] of PARCOURS) if (re.test(t) && L.produit(db, h)) return { produit: h, ancien: false };
+  const h = 'ancien-' + (slug(libelle) || 'forfait');
+  if (creer) db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, 1, 0)').run(h, String(libelle || 'Ancien forfait').trim());
+  return { produit: h, ancien: true };
+}
+function etatPour(texte) { const t = plat(texte); for (const [re, e] of ETATS) if (re.test(t)) return e; return null; }
+
+/** Ajoute ou met à jour un achat (même clé = même achat). Le statut et la note choisis par l'équipe sont conservés. */
+function enregistrer(db, a) {
+  const cle = a.cle;
+  const ligne = a.ligne_id || 'achat:' + cle;
+  db.prepare(`INSERT INTO achats (cle, source, numero, groupe, nom, courriel, telephone, libelle, produit, handle, variante, etat, quantite, utilise, montant, date_achat, echeance, statut, ligne_id, note)
+    VALUES (@cle, @source, @numero, @groupe, @nom, @courriel, @telephone, @libelle, @produit, @handle, @variante, @etat, @quantite, @utilise, @montant, @date_achat, @echeance, @statut, @ligne_id, @note)
+    ON CONFLICT(cle) DO UPDATE SET numero=excluded.numero, groupe=COALESCE(excluded.groupe, groupe), nom=excluded.nom, courriel=excluded.courriel, telephone=excluded.telephone,
+      libelle=excluded.libelle, produit=excluded.produit, handle=excluded.handle, variante=excluded.variante, etat=excluded.etat, quantite=excluded.quantite,
+      utilise=MAX(utilise, excluded.utilise), montant=excluded.montant, date_achat=excluded.date_achat, echeance=COALESCE(echeance, excluded.echeance),
+      statut=CASE WHEN excluded.statut = 'annule' THEN 'annule' ELSE statut END, maj_le=datetime('now')`).run({
+    cle, source: a.source, numero: numero(a.numero), groupe: a.groupe || null, nom: (a.nom || '').trim() || null, courriel: (a.courriel || '').trim().toLowerCase() || null,
+    telephone: (a.telephone || '').trim() || null, libelle: a.libelle || null, produit: a.produit || null, handle: a.handle || a.produit || null,
+    variante: a.variante || null, etat: a.etat || null, quantite: Math.max(1, Number(a.quantite) || 1), utilise: Math.max(0, Number(a.utilise) || 0),
+    montant: a.montant === '' || a.montant == null || isNaN(Number(String(a.montant).replace(/[^\d.,-]/g, '').replace(',', '.'))) ? null : Number(String(a.montant).replace(/[^\d.,-]/g, '').replace(',', '.')),
+    date_achat: a.date_achat || null, echeance: a.echeance || null, statut: a.statut || 'actif', ligne_id: ligne, note: a.note || null,
+  });
+}
+
+/** Commande pour la réservation en ligne (même forme que Shopify). Le client prouve qui il est avec son courriel ou son téléphone. */
+function trouver(db, num, ident, sansIdent) {
+  const n = numero(num);
+  if (!n) return null;
+  const rows = db.prepare(`SELECT * FROM achats WHERE numero = ? AND statut <> 'annule' ORDER BY id`).all(n);
+  if (!rows.length) return null;
+  if (!sansIdent) {
+    const id = String(ident || '').trim().toLowerCase();
+    const tel = chiffres(id);
+    const ok = rows.some((r) => (r.courriel && id && r.courriel === id) || (tel.length >= 7 && r.telephone && chiffres(r.telephone).endsWith(tel.slice(-7))));
+    if (!ok) return null;
+  }
+  const auj = L.today();
+  const valides = rows.filter((r) => r.statut === 'actif' && !(r.echeance && r.echeance < auj));
+  const r0 = rows.find((r) => r.nom) || rows[0];
+  return {
+    name: n, source: 'achats', email: (rows.find((r) => r.courriel) || {}).courriel || '', nom: r0.nom || 'Client', telephone: (rows.find((r) => r.telephone) || {}).telephone || '',
+    statusPageUrl: '', echu: rows.length > 0 && !valides.length,
+    lignes: valides.map((r) => ({ id: r.ligne_id, handle: r.handle || r.produit, titre: r.libelle || 'Parcours', variante: r.variante || r.etat || 'Default Title', quantite: Math.max(0, r.quantite - r.utilise) })),
+  };
+}
+
+/** Lignes avec ce qui est réservé et ce qui reste */
+function avecReservations(db, rows) {
+  const q = db.prepare(`SELECT id, date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`);
+  const auj = L.today();
+  return rows.map((r) => {
+    const res = q.all(r.ligne_id);
+    const reste = Math.max(0, r.quantite - r.utilise - res.length);
+    const echu = r.statut === 'actif' && r.echeance && r.echeance < auj;
+    const etape = r.statut !== 'actif' ? r.statut : echu ? 'expire' : reste > 0 ? 'a_reserver' : 'reserve';
+    return { ...r, reservations: res, reste, etape };
+  });
+}
+
+const ETAPES = { a_reserver: 'À réserver', reserve: 'Tout réservé', rabais: 'Converti en rabais', expire: 'Échu', annule: 'Annulé' };
+
+function lister(db, { q = '', etape = '', source = '' } = {}) {
+  let rows = db.prepare('SELECT a.*, p.nom produit_nom FROM achats a LEFT JOIN produits p ON p.handle = a.produit ORDER BY COALESCE(a.date_achat, a.maj_le) DESC, a.id DESC').all();
+  if (source) rows = rows.filter((r) => r.source === source);
+  const t = plat(q).replace(/^#/, '');
+  if (t.length >= 2) {
+    const mots = t.split(/\s+/); const tel = chiffres(q);
+    rows = rows.filter((r) => {
+      const txt = plat([r.numero, r.nom, r.courriel, r.groupe, r.libelle, r.note].join(' ')).replace(/\s+/g, ' ');
+      const compact = txt.replace(/[\s-]/g, '');
+      return mots.every((m) => txt.includes(m) || compact.includes(m.replace(/[\s-]/g, ''))) || (tel.length >= 4 && chiffres(r.telephone).includes(tel));
+    });
+  }
+  let out = avecReservations(db, rows);
+  const compte = { a_reserver: 0, reserve: 0, rabais: 0, expire: 0, annule: 0 };
+  for (const r of out) compte[r.etape]++;
+  if (etape) out = out.filter((r) => r.etape === etape);
+  return { rows: out, compte, total: rows.length };
+}
+
+function changer(db, id, { statut, echeance, note }) {
+  const a = db.prepare('SELECT * FROM achats WHERE id = ?').get(id);
+  if (!a) return false;
+  db.prepare(`UPDATE achats SET statut = ?, echeance = ?, note = ?, maj_le = datetime('now') WHERE id = ?`)
+    .run(STATUTS[statut] ? statut : a.statut, /^\d{4}-\d{2}-\d{2}$/.test(echeance || '') ? echeance : null, (note || '').trim() || null, id);
+  return true;
+}
+
+// ---------- Import de l'Excel ----------
+const CHAMPS = [
+  ['numero', 'Numéro de commande', /commande|numero|n[o°]\b|^#|order|facture|code/],
+  ['prenom', 'Prénom', /prenom|first/],
+  ['nom', 'Nom', /^nom\b|^nom$|last|client|^name/],
+  ['courriel', 'Courriel', /courriel|e-?mail|mail/],
+  ['telephone', 'Téléphone', /tel|phone|cell/],
+  ['libelle', 'Ce qui a été acheté', /forfait|produit|parcours|achat|article|item|description|service|sku/],
+  ['etat', 'État', /^etat|^état/],
+  ['quantite', 'Quantité', /quantite|qte|qty|nombre|nb\b|visites/],
+  ['utilise', 'Déjà utilisé', /utilise|faites|consomme|deja/],
+  ['montant', 'Montant payé', /montant|prix|total|paye|\$/],
+  ['date_achat', 'Date d’achat', /date/],
+  ['groupe', 'Groupe / corporatif', /groupe|entreprise|corpo|compagnie|organisation/],
+  ['echeance', 'Échéance', /echeance|expir|valide/],
+  ['note', 'Note', /note|commentaire|remarque/],
+];
+
+/** Devine quelle colonne va où à partir des titres */
+function deviner(entetes) {
+  const pris = new Set(); const map = {};
+  for (const [k, , re] of CHAMPS) {
+    const i = entetes.findIndex((h, j) => !pris.has(j) && re.test(plat(h)));
+    if (i >= 0) { map[k] = i; pris.add(i); }
+  }
+  return map;
+}
+
+/** Transforme les lignes de l'Excel en achats (sans encore les enregistrer) */
+function preparer(db, rows, map, { echeance = null, creer = true } = {}) {
+  const get = (r, k) => (map[k] === undefined || map[k] === '' ? '' : String(r[Number(map[k])] || '').trim());
+  const X = require('./xlsx');
+  const out = []; const erreurs = [];
+  rows.forEach((r, i) => {
+    if (!r.some((c) => String(c || '').trim())) return;
+    const num = numero(get(r, 'numero'));
+    const libelle = get(r, 'libelle');
+    if (!num) { erreurs.push(`Ligne ${i + 2} : pas de numéro de commande`); return; }
+    const nom = [get(r, 'prenom'), get(r, 'nom')].filter(Boolean).join(' ');
+    const { produit } = produitPour(db, libelle || 'Ancien forfait', creer);
+    out.push({
+      cle: `ancien:${num}:${slug(libelle) || 'x'}:${slug(nom) || i}`, source: 'ancien', numero: num, groupe: get(r, 'groupe') || null,
+      nom, courriel: get(r, 'courriel'), telephone: get(r, 'telephone'), libelle: libelle || 'Ancien forfait', produit, handle: produit,
+      etat: get(r, 'etat') || etatPour(libelle), quantite: get(r, 'quantite') || 1, utilise: get(r, 'utilise') || 0, montant: get(r, 'montant'),
+      date_achat: X.dateIso(get(r, 'date_achat')) || null, echeance: X.dateIso(get(r, 'echeance')) || echeance, note: get(r, 'note') || null,
+    });
+  });
+  return { achats: out, erreurs };
+}
+
+// ---------- Synchronisation Shopify (Carbon Living et Ankhora) ----------
+// « Carbon Living » contient « living » : on ne regarde pas le vendeur, seulement le titre, la variante et le handle
+const ESTANKHORA = /ankhora|parcours|decouverte|exploration|signature|immersion|momentum|\bvip\b|soin nocturne/;
+
+async function synchroniser(db, client, source, depuis) {
+  let after = null; let n = 0;
+  do {
+    const d = await client.gql(`query($q:String!,$a:String){ orders(first:50, after:$a, sortKey:CREATED_AT, query:$q){ pageInfo{ hasNextPage endCursor } nodes{
+        name email phone createdAt cancelledAt customer{ firstName lastName phone } billingAddress{ firstName lastName phone }
+        lineItems(first:50){ nodes{ id title variantTitle quantity vendor product{ handle } originalTotalSet{ shopMoney{ amount } } } } } } }`,
+    { q: `created_at:>=${depuis}`, a: after });
+    for (const o of d.orders.nodes) {
+      const c = o.customer || o.billingAddress || {};
+      for (const l of o.lineItems.nodes) {
+        const handle = l.product && l.product.handle;
+        let produit = handle && L.produit(db, handle) ? handle : null;
+        if (source === 'carbon') {
+          if (!ESTANKHORA.test(plat([/ankhora/i.test(l.vendor || '') ? 'ankhora' : '', l.title, l.variantTitle, handle].join(' ')))) continue;
+          produit = produitPour(db, `${l.title} ${l.variantTitle || ''}`).produit;
+        }
+        const variante = source === 'ankhora' ? l.variantTitle || 'Default Title' : etatPour(`${l.title} ${l.variantTitle || ''}`) || 'Default Title';
+        enregistrer(db, {
+          cle: `${source}:${l.id}`, ligne_id: l.id, source, numero: o.name, nom: [c.firstName, c.lastName].filter(Boolean).join(' ') || o.email,
+          courriel: o.email, telephone: o.phone || c.phone || (o.billingAddress || {}).phone, libelle: l.title + (l.variantTitle && l.variantTitle !== 'Default Title' ? ' · ' + l.variantTitle : ''),
+          produit, handle: source === 'ankhora' ? handle : produit, variante, etat: etatPour(l.variantTitle || l.title), quantite: l.quantity,
+          montant: l.originalTotalSet && l.originalTotalSet.shopMoney.amount, date_achat: o.createdAt.slice(0, 10), statut: o.cancelledAt ? 'annule' : 'actif',
+        });
+        n++;
+      }
+    }
+    after = d.orders.pageInfo.hasNextPage ? d.orders.pageInfo.endCursor : null;
+  } while (after);
+  return n;
+}
+
+module.exports = { enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };
