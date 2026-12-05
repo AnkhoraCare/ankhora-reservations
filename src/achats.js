@@ -72,6 +72,10 @@ function trouver(db, num, ident, sansIdent, { achatId = null } = {}) {
     if (!rows.length) return null;
   }
   const auj = L.today();
+  // Une carte cadeau ne se réserve pas : c'est un paiement, appliqué à la caisse sur un parcours
+  const cartes = rows.filter((r) => r.produit === 'carte-cadeau');
+  rows = rows.filter((r) => r.produit !== 'carte-cadeau');
+  if (!rows.length) return { name: n, source: 'achats', carte: true, nom: (cartes[0] || {}).nom || 'Client', email: '', telephone: '', lignes: [], credit: cartes.reduce((t, r) => t + (r.montant || 0), 0) };
   const valides = rows.filter((r) => r.statut === 'actif' && !(r.echeance && r.echeance < auj));
   const r0 = rows.find((r) => r.nom) || rows[0];
   return {
@@ -90,7 +94,7 @@ function avecReservations(db, rows) {
     const res = q.all(r.ligne_id);
     const reste = Math.max(0, r.quantite - r.utilise - res.length);
     const echu = r.statut === 'actif' && r.echeance && r.echeance < auj;
-    const etape = r.statut !== 'actif' ? r.statut : echu ? 'expire' : reste > 0 ? 'a_reserver' : 'reserve';
+    const etape = r.statut !== 'actif' ? r.statut : echu ? 'expire' : r.produit === 'carte-cadeau' ? (reste > 0 ? 'a_reserver' : 'reserve') : reste > 0 ? 'a_reserver' : 'reserve';
     return { ...r, reservations: res, reste, etape };
   });
 }

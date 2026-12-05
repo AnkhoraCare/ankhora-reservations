@@ -82,7 +82,7 @@ function createApp(db) {
       <td>${esc(r.libelle || r.produit_nom || '')}${r.etat ? `<br><span class="muted">${esc(r.etat)}</span>` : ''}${r.montant != null ? `<br><span class="muted">${r.montant.toFixed(2).replace('.', ',')} $${r.date_achat ? ' · ' + esc(r.date_achat) : ''}</span>` : r.date_achat ? `<br><span class="muted">${esc(r.date_achat)}</span>` : ''}</td>
       <td>${r.quantite - r.reste} / ${r.quantite}${r.utilise ? `<br><span class="muted">${r.utilise} déjà fait${r.utilise > 1 ? 's' : ''}</span>` : ''}${resv ? '<br>' + resv : ''}</td>
       <td><span class="st st--${r.etape}">${esc(AC.ETAPES[r.etape])}</span>${r.echeance ? `<br><span class="muted">jusqu’au ${esc(r.echeance)}</span>` : ''}${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ''}</td>
-      <td>${r.etape === 'a_reserver' ? `<a class="btn btn--line btn--sm" href="${lien}" target="_blank">Réserver</a>` : ''}
+      <td>${r.etape === 'a_reserver' && r.produit !== 'carte-cadeau' ? `<a class="btn btn--line btn--sm" href="${lien}" target="_blank">Réserver</a>` : r.produit === 'carte-cadeau' && r.etape === 'a_reserver' ? '<span class="pill pill--e">Carte à utiliser à la caisse</span>' : ''}
         <details class="gerer"><summary>Gérer</summary><form method="post" action="/equipe/achats/modifier">
           <input type="hidden" name="id" value="${r.id}"><input type="hidden" name="retour" value="${esc(retour)}">
           <label>Statut<select name="statut">${Object.entries(AC.STATUTS).map(([k, v]) => `<option value="${k}"${k === r.statut ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
@@ -601,6 +601,7 @@ function createApp(db) {
           }
         }
         if (!cmd) return send(res, 404, formCommande('Nous ne trouvons pas cette commande avec ce courriel ou ce téléphone. Vérifiez le numéro (il commence par AK ou CL) et le courriel ou le téléphone donné lors de l’achat.', f));
+        if (cmd.carte) return send(res, 200, formCommande(`Ce numéro est une carte cadeau. Elle ne se réserve pas directement : elle s’applique en paiement sur le parcours de votre choix. Choisissez votre parcours sur ankhora.care ou appelez-nous au ${PHONE}, nous l’appliquerons pour vous.`, f));
         if (cmd.echu) return send(res, 200, formCommande(`La date limite pour réserver cette commande est passée.${cmd.credit ? ` Le montant payé (${cmd.credit.toFixed(2).replace('.', ',')} $)` : ' Le montant payé'} peut être appliqué en rabais sur un parcours à prix régulier (non cumulable avec une autre promotion). Appelez-nous au ${PHONE} pour en profiter.`, f));
         return redirect(res, '/reserver/commande?t=' + newToken(cmd));
       }

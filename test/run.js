@@ -316,6 +316,10 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(AC.trouver(db2, 'IDO-ESSENTIEL50', 'zzz@ido.ca'), null);
   assert.strictEqual(AC.trouver(db2, 'IDO-ESSENTIEL50', null, true, { achatId: ido[1].id }).nom, 'Bruno Roy', 'lien équipe : la bonne personne');
   assert.strictEqual(AC.trouver(db2, 'IDO-ESSENTIEL50', null, true, { achatId: ido[1].id }).lignes.length, 1);
+  // Carte cadeau : jamais réservable en ligne
+  AC.enregistrer(db2, { cle: 'ancien:CARTE-014', source: 'ancien', numero: 'CARTE-014', nom: 'Gagnant pickleball', courriel: 'pb@x.ca', libelle: 'Carte cadeau 100 $', produit: 'carte-cadeau', montant: 100 });
+  r = await post('/reserver', { commande: 'CARTE-014', courriel: 'pb@x.ca' });
+  assert.ok((await r.text()).includes('carte cadeau'), 'carte : message');
   // Règles d'échéance appliquées après coup
   db2.prepare("INSERT INTO achats (cle, source, numero, libelle, quantite, ligne_id) VALUES ('t1', 'ancien', 'CL1999', 'Provision 150 $', 1, 'achat:t1')").run();
   r = await post('/equipe/achats/regles', {}, { cookie });
