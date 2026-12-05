@@ -647,7 +647,7 @@ function createApp(db) {
         return res.end(fs.readFileSync(f));
       }
       // Rapport de gestion (Google Sheet, IMPORTDATA) : clients et soins par jour, en CSV, protégé par une clé
-      if (p === '/api/rapport/soins.csv' || p === '/api/rapport/jours.csv') {
+      if (p === '/api/rapport/soins.csv' || p === '/api/rapport/jours.csv' || p === '/api/rapport/caisse.csv') {
         const cle = String(url.searchParams.get('cle') || '');
         const h = crypto.createHash('sha256').update(cle).digest('hex');
         if (!crypto.timingSafeEqual(Buffer.from(h), Buffer.from(CLE_RAPPORT_SHA256))) return send(res, 403, 'Accès refusé');
@@ -655,7 +655,31 @@ function createApp(db) {
         const au = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('au') || '') ? url.searchParams.get('au') : L.addDays(L.today(), 1);
         const csv = (rows) => rows.map((r) => r.map((v) => { const t = v == null ? '' : String(v); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(',')).join('\n') + '\n';
         const out = [];
-        if (p.endsWith('soins.csv')) {
+        if (p.endsWith('caisse.csv')) {
+          // Ventes de la caisse Shopify d'Ankhora (POS), une ligne par article, plus une ligne par pourboire
+          out.push(['date', 'heure', 'commande', 'article', 'variante', 'vendeur', 'type_produit', 'quantite', 'brut', 'remise', 'statut', 'emplacement']);
+          if (shopify.configured()) {
+            const tz = (iso) => { const f = new Intl.DateTimeFormat('fr-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso)); const g = (t) => (f.find((x) => x.type === t) || {}).value; return [`${g('year')}-${g('month')}-${g('day')}`, `${g('hour')}:${g('minute')}`]; };
+            let after = null;
+            do {
+              const dta = await shopify.gql(`query($q:String!,$a:String){ orders(first:50, after:$a, sortKey:CREATED_AT, query:$q){ pageInfo{ hasNextPage endCursor } nodes{
+                name createdAt cancelledAt displayFinancialStatus retailLocation{ name } totalTipReceivedSet{ shopMoney{ amount } }
+                refunds{ createdAt totalRefundedSet{ shopMoney{ amount } } }
+                lineItems(first:100){ nodes{ title variantTitle quantity vendor product{ productType } originalTotalSet{ shopMoney{ amount } } totalDiscountSet{ shopMoney{ amount } } } } } } }`,
+              { q: `source_name:pos created_at:>=${du}T00:00:00-05:00 created_at:<=${au}T23:59:59-05:00`, a: after });
+              for (const o of dta.orders.nodes) {
+                const [d, h] = tz(o.createdAt);
+                const rembourse = o.refunds.length ? `remboursée ${o.refunds.map((r) => tz(r.createdAt)[0] + ' ' + r.totalRefundedSet.shopMoney.amount).join(' ; ')}` : '';
+                const statut = o.cancelledAt ? 'annulée' : rembourse || 'payée';
+                const lieu = (o.retailLocation || {}).name || '';
+                for (const l of o.lineItems.nodes) out.push([d, h, o.name, l.title, l.variantTitle || '', l.vendor || '', (l.product || {}).productType || '', l.quantity, l.originalTotalSet.shopMoney.amount, l.totalDiscountSet.shopMoney.amount, statut, lieu]);
+                const tip = Number(o.totalTipReceivedSet.shopMoney.amount);
+                if (tip) out.push([d, h, o.name, 'Pourboire', '', '', '', 1, tip.toFixed(2), '0.00', statut, lieu]);
+              }
+              after = dta.orders.pageInfo.hasNextPage ? dta.orders.pageInfo.endCursor : null;
+            } while (after);
+          }
+        } else if (p.endsWith('soins.csv')) {
           out.push(['date', 'heure', 'code', 'type', 'duree', 'client', 'commande', 'massotherapeute', 'note', 'id']);
           const rows = db.prepare(`SELECT s.*, t.nom therapeute FROM soins s LEFT JOIN therapeutes t ON t.id = s.therapeute_id
             WHERE s.date >= ? AND s.date <= ? AND s.statut = 'confirme' ORDER BY s.date, COALESCE(s.heure, '99'), s.id`).all(du, au);
