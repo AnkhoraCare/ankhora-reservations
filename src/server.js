@@ -577,12 +577,17 @@ function createApp(db) {
         <h2 style="margin-top:24px">Espaces de nuit</h2>
         <table><tr><th>Nom</th><th>Actif</th></tr>
         ${esp.map((e) => `<tr><td><input name="esp_nom${e.id}" value="${esc(e.nom)}"></td><td><input type="checkbox" name="esp_actif${e.id}" value="1" ${e.actif ? 'checked' : ''}></td></tr>`).join('')}
-        <tr><td><input name="esp_nouveau" placeholder="Ajouter un espace"></td><td></td></tr></table>
+        <tr class="nouv-esp"><td><input name="esp_nouveau_0" placeholder="Nom du nouvel espace"></td><td></td></tr></table>
+        <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-esp')">+ Ajouter un espace</button>
+        <script>function ajouterLigne(b,c){var t=b.previousElementSibling;if(t.tagName!=='TABLE')t=t.querySelector('table');var l=t.querySelectorAll('tr.'+c),d=l[l.length-1],n=d.cloneNode(true),k=l.length;
+          n.querySelectorAll('input').forEach(function(i){i.name=i.name.replace(/_\\d+(?=(_|$))/,'_'+k);if(i.type==='checkbox')i.checked=false;else if(i.type==='number')i.value=4;else i.value='';});
+          d.parentNode.insertBefore(n,d.nextSibling);n.querySelector('input').focus();}</script>
         <h2 style="margin-top:24px">Thérapeutes</h2><p class="muted">Cochez les demi-journées où chacune est disponible (AM = avant-midi, PM = après-midi) et son maximum de soins par jour.</p>
         <div style="overflow-x:auto"><table class="dispo"><tr><th>Nom</th>${L.JOURS.map((j) => `<th style="text-align:center">${j.slice(0, 3)}<br><span class="muted">AM · PM</span></th>`).join('')}<th>Max / jour</th><th>Active</th></tr>
         ${S.therapeutes(db, true).map((t) => `<tr><td><input name="th_nom${t.id}" value="${esc(t.nom)}"></td>${L.JOURS.map((_, i) => `<td style="white-space:nowrap;text-align:center">${S.MOMENTS.map((m) => `<input type="checkbox" title="${L.JOURS[i]} ${m.toUpperCase()}" name="th_c${t.id}_${i}_${m}" value="1" ${t.creneaux.includes(i + m) ? 'checked' : ''}>`).join(' ')}</td>`).join('')}
           <td><input type="number" min="1" max="12" name="th_max${t.id}" value="${t.max_par_jour}" style="width:70px"></td><td><input type="checkbox" name="th_actif${t.id}" value="1" ${t.actif ? 'checked' : ''}></td></tr>`).join('')}
-        <tr><td><input name="th_nouveau" placeholder="Ajouter une thérapeute"></td>${L.JOURS.map((_, i) => `<td style="white-space:nowrap;text-align:center">${S.MOMENTS.map((m) => `<input type="checkbox" title="${L.JOURS[i]} ${m.toUpperCase()}" name="th_cn_${i}_${m}" value="1">`).join(' ')}</td>`).join('')}<td><input type="number" min="1" max="12" name="th_maxn" value="4" style="width:70px"></td><td></td></tr></table></div>
+        ${ligneNouvelleTherapeute(0)}</table></div>
+        <button type="button" class="btn btn--line btn--sm" onclick="ajouterLigne(this,'nouv-th')">+ Ajouter une thérapeute</button>
         <h2 style="margin-top:24px">Menu</h2><p class="muted">Un choix par ligne.</p>
         <div class="row2">${R.MOMENTS.map((m) => `<div><label>${m.nom}</label><textarea name="menu_${m.k}" rows="6">${esc((s.menu[m.k] || []).join('\n'))}</textarea></div>`).join('')}</div>
         <h2 style="margin-top:24px">Parcours</h2>
@@ -592,6 +597,10 @@ function createApp(db) {
         </table>
         <button class="btn">Enregistrer</button>
       </form>`, { equipe: true });
+  }
+
+  function ligneNouvelleTherapeute(k) {
+    return `<tr class="nouv-th"><td><input name="th_nouveau_${k}" placeholder="Nom de la nouvelle thérapeute"></td>${L.JOURS.map((_, i) => `<td style="white-space:nowrap;text-align:center">${S.MOMENTS.map((m) => `<input type="checkbox" title="${L.JOURS[i]} ${m.toUpperCase()}" name="thn_${k}_${i}${m}" value="1">`).join(' ')}</td>`).join('')}<td><input type="number" min="1" max="12" name="th_maxn_${k}" value="4" style="width:70px"></td><td></td></tr>`;
   }
 
   // Cases AM/PM du formulaire → { creneaux: ["2am", ...], jours: [2, ...] }
@@ -622,12 +631,17 @@ function createApp(db) {
         (f['th_nom' + t.id] || '').trim() || t.nom, JSON.stringify(cr.jours), JSON.stringify(cr.creneaux),
         int(f['th_max' + t.id], t.max_par_jour), f['th_actif' + t.id] ? 1 : 0, t.id);
     }
-    if ((f.th_nouveau || '').trim()) {
-      const cr = creneauxForm((i, m) => f[`th_cn_${i}_${m}`] || f['th_jn_' + i]);
+    // Nouvelles thérapeutes : autant de lignes que voulu (th_nouveau_0, _1, …) ; th_nouveau = ancienne forme
+    const nouvelles = [];
+    if ((f.th_nouveau || '').trim()) nouvelles.push({ nom: f.th_nouveau, coche: (i, m) => f[`th_cn_${i}_${m}`] || f['th_jn_' + i], max: f.th_maxn });
+    for (let k = 0; k < 50; k++) if ((f['th_nouveau_' + k] || '').trim()) nouvelles.push({ nom: f['th_nouveau_' + k], coche: (i, m) => f[`thn_${k}_${i}${m}`], max: f['th_maxn_' + k] });
+    for (const n of nouvelles) {
+      const cr = creneauxForm(n.coche);
       db.prepare('INSERT INTO therapeutes (nom, jours, creneaux, max_par_jour) VALUES (?, ?, ?, ?)').run(
-        f.th_nouveau.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), int(f.th_maxn, 4));
+        n.nom.trim(), JSON.stringify(cr.jours), JSON.stringify(cr.creneaux), int(n.max, 4));
     }
-    if ((f.esp_nouveau || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f.esp_nouveau.trim());
+    for (const k of ['esp_nouveau', ...Array.from({ length: 50 }, (_, i) => 'esp_nouveau_' + i)])
+      if ((f[k] || '').trim()) db.prepare('INSERT OR IGNORE INTO espaces (nom, ordre) VALUES (?, 99)').run(f[k].trim());
     for (let i = 0; f['p_h' + i]; i++) {
       db.prepare('UPDATE produits SET nom = ?, compte_place = ?, nuit = ? WHERE handle = ?')
         .run((f['p_nom' + i] || '').trim() || f['p_h' + i], f['p_place' + i] ? 1 : 0, f['p_nuit' + i] ? 1 : 0, f['p_h' + i]);

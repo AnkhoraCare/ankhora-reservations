@@ -225,6 +225,16 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
     assert.strictEqual(dp.moment, 'PM');
     let ven = L.today(); while (L.weekday(ven) !== 5) ven = L.addDays(ven, 1);
     assert.strictEqual(S2.dispo(db2, ven).find((t) => t.nom === 'Julie').moment, 'AM');
+    // plusieurs nouvelles thérapeutes et espaces d'un coup
+    assert.ok(html.includes('+ Ajouter une thérapeute') && html.includes('+ Ajouter un espace'));
+    assert.ok(html.includes('i.name.replace(/_\\d+'), 'regex du bouton +');
+    r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', th_nouveau_0: 'Test Un', thn_0_1am: '1', th_maxn_0: '2', th_nouveau_1: 'Test Deux', thn_1_4pm: '1', th_maxn_1: '3', esp_nouveau_0: 'Espace A', esp_nouveau_1: 'Espace B' }, { cookie });
+    const t1 = S2.therapeutes(db2).find((t) => t.nom === 'Test Un'), t2 = S2.therapeutes(db2).find((t) => t.nom === 'Test Deux');
+    assert.deepStrictEqual(t1.creneaux, ['1am']); assert.strictEqual(t2.max_par_jour, 3); assert.deepStrictEqual(t2.creneaux, ['4pm']);
+    const enoms = db2.prepare('SELECT nom FROM espaces').all().map((e) => e.nom);
+    assert.ok(enoms.includes('Espace A') && enoms.includes('Espace B'));
+    db2.prepare("DELETE FROM therapeutes WHERE nom LIKE 'Test %'").run();
+    db2.prepare("DELETE FROM espaces WHERE nom LIKE 'Espace _'").run();
     // remettre Julie mercredi + vendredi entiers pour la suite
     r = await post('/equipe/reglages', { places: '12', horizon: '90', depart: '11h', jour3: '1', [`th_nom${j.id}`]: 'Julie', [`th_j${j.id}_3`]: '1', [`th_j${j.id}_5`]: '1', [`th_max${j.id}`]: '3', [`th_actif${j.id}`]: '1' }, { cookie });
   }
