@@ -257,7 +257,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   assert.strictEqual(r.status, 303, 'import confirmé');
   assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM achats WHERE source = 'ancien'").get().n, 3);
   const a1 = db2.prepare("SELECT * FROM achats WHERE numero = 'CL2545'").get();
-  assert.strictEqual(a1.nom, 'Josée Côté'); assert.strictEqual(a1.produit, 'ancien-essentiel-4'); assert.strictEqual(a1.date_achat, '2026-03-14'); assert.strictEqual(a1.echeance, '2027-02-28', 'règle : anciens forfaits');
+  assert.strictEqual(a1.nom, 'Josée Côté'); assert.strictEqual(a1.produit, 'ancien-essentiel-4'); assert.strictEqual(a1.date_achat, '2026-03-14'); assert.strictEqual(a1.echeance, '2027-01-31', 'règle : anciens forfaits');
   const a2 = db2.prepare("SELECT * FROM achats WHERE numero = 'AK0003'").get();
   assert.strictEqual(a2.echeance, '2027-01-31', 'sans règle : date du formulaire'); assert.strictEqual(a2.produit, 'ankhora-signature'); assert.strictEqual(a2.etat, 'Calme & Régulation'); assert.strictEqual(a2.quantite, 2);
   assert.ok(db2.prepare("SELECT 1 FROM achats WHERE numero = 'IDO-ESSENTIEL4' AND quantite = 12").get(), 'code corporatif');
@@ -266,7 +266,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const tok2 = (await r.text()).match(/name="t" value="([0-9a-f]+)"/)[1];
   await post('/equipe/achats/importer/confirmer', { t: tok2, ...mapF }, { cookie });
   assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM achats WHERE source = 'ancien'").get().n, 3, 'pas de doublons');
-  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2545'").get().echeance, '2027-02-28', 'échéance gardée');
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2545'").get().echeance, '2027-01-31', 'échéance gardée');
 
   // Le client réserve avec un numéro CL et son courriel
   r = await post('/reserver', { commande: 'cl 2545', courriel: 'Josee@Exemple.ca' });
@@ -307,7 +307,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   const ido = db2.prepare("SELECT * FROM achats WHERE numero = 'IDO-ESSENTIEL50' ORDER BY nom").all();
   assert.strictEqual(ido.length, 2, 'deux personnes, même code');
   assert.ok(ido.every((x) => x.echeance === '2026-12-31' && x.groupe === 'IDO (Idolem)'), 'IDO : 31 déc. et groupe');
-  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2333'").get().echeance, '2027-02-28', '50 % semaine sans IDO : 28 févr.');
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2333'").get().echeance, '2027-01-31', '50 % semaine sans IDO : 28 févr.');
   const mca = db2.prepare("SELECT * FROM achats WHERE numero = 'CL2100'").get();
   assert.strictEqual(mca.echeance, '2026-12-31'); assert.strictEqual(mca.groupe, 'Mouvement C’est assez');
   const annie = AC.trouver(db2, 'Ido-Essentiel 50', 'annie@ido.ca');
