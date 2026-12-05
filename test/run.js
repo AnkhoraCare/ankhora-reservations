@@ -1,5 +1,10 @@
 // Tests : node test/run.js
 'use strict';
+// Les tests ne doivent JAMAIS parler aux vrais services : Render lance `npm test`
+// à chaque mise en ligne avec les vraies clés, et les réservations fictives
+// (AK1001 « Anne Test », AK1002 « Béa Ajouts ») partaient en vrais courriels.
+for (const k of Object.keys(process.env)) if (/^(KLAVIYO|SHOPIFY|AVIS_|SMTP|RESEND|SENDGRID)/.test(k)) delete process.env[k];
+process.env.NODE_ENV = 'test';
 const assert = require('node:assert');
 const http = require('node:http');
 const { open, settings, setSetting } = require('../src/db');

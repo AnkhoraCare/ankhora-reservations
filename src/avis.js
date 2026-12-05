@@ -6,7 +6,7 @@ const R = require('./repas');
 const EQUIPE = process.env.AVIS_EQUIPE || 'hello@ankhora.care';
 const BASE = process.env.BASE_URL || 'https://reservations.ankhora.care';
 
-function configure() { return Boolean(process.env.KLAVIYO_API_KEY); }
+function configure() { return process.env.NODE_ENV !== 'test' && Boolean(process.env.KLAVIYO_API_KEY); }
 
 /** Détails complets d'une réservation, prêts pour un courriel */
 function details(db, id) {
