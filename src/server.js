@@ -227,7 +227,7 @@ function createApp(db) {
     { type: 'Neurosensoriel Performance', texte: 'Pour les profils exigeants qui ont du mal à lâcher prise.', prix: { 45: 125, 90: 210 } },
   ];
   const NUITS_PRIX = { 'La Connectée': 215, 'L’Expansive': 195, 'La Vibrante': 265 };
-  const argent = (n) => `${n} $`;
+  const argent = (n) => `${n}\u00a0$`;
 
   /** Ce que le client a ajouté (à régler sur place) ; null si un choix n'est pas valable */
   function extrasDepuis(x, f, date) {
