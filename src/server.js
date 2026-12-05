@@ -963,6 +963,7 @@ function createApp(db) {
           });
           if (!r.ok) return send(res, 409, pageJournee(f.date, null, r.raison + ' Cochez « Réserver même si… » pour passer outre.'));
           R.remplacer(db, r.id, R.depuisFormulaire(f));
+          AC.lier(db);
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation ajoutée.')}`);
         }
         if (p === '/equipe/modifier' && req.method === 'GET') {
@@ -983,6 +984,7 @@ function createApp(db) {
           }
           R.remplacer(db, id, R.depuisFormulaire(f));
           S.suivreReservation(db, id);
+          AC.lier(db);
           return redirect(res, `/equipe?date=${f.date}&ok=${encodeURIComponent('Réservation modifiée.')}`);
         }
         if (p === '/equipe/annuler' && req.method === 'POST') {

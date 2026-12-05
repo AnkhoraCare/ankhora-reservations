@@ -86,6 +86,29 @@ function trouver(db, num, ident, sansIdent, { achatId = null } = {}) {
   };
 }
 
+/**
+ * Réservations faites par l'équipe (menu Journée > Réserver) : elles n'ont pas de lien avec l'achat.
+ * On les relie à l'achat du client pour que la ligne passe de « À réserver » à « Tout réservé » :
+ * d'abord par le numéro de commande inscrit, sinon (aucun numéro) par le nom exact du client.
+ */
+function lier(db) {
+  const libres = db.prepare(`SELECT id, nom, commande, date FROM reservations WHERE statut = 'confirmee' AND ligne_id IS NULL`).all();
+  if (!libres.length) return 0;
+  const achats = db.prepare(`SELECT * FROM achats WHERE statut = 'actif' AND produit <> 'carte-cadeau' AND ligne_id IS NOT NULL ORDER BY id`).all();
+  const pris = db.prepare(`SELECT COUNT(*) n FROM reservations WHERE ligne_id = ? AND statut = 'confirmee'`);
+  const maj = db.prepare('UPDATE reservations SET ligne_id = ? WHERE id = ? AND ligne_id IS NULL');
+  const num = (x) => String(x || '').replace(/^#/, '').trim().toUpperCase();
+  let n = 0;
+  for (const r of libres) {
+    const c = num(r.commande);
+    let cand = c ? achats.filter((a) => num(a.numero) === c) : achats.filter((a) => a.nom && plat(a.nom) === plat(r.nom) && (!a.date_achat || a.date_achat <= r.date));
+    if (!c && new Set(cand.map((a) => a.numero)).size > 1) continue; // même nom sur deux commandes : on laisse l'équipe choisir
+    const a = cand.find((x) => x.quantite - x.utilise - pris.get(x.ligne_id).n > 0);
+    if (a) { maj.run(a.ligne_id, r.id); n++; }
+  }
+  return n;
+}
+
 /** Lignes avec ce qui est réservé et ce qui reste */
 function avecReservations(db, rows) {
   const q = db.prepare(`SELECT id, date FROM reservations WHERE ligne_id = ? AND statut = 'confirmee' ORDER BY date`);
@@ -116,6 +139,7 @@ function appliquerRegles(db, regles) {
 }
 
 function lister(db, { q = '', etape = '', source = '' } = {}) {
+  lier(db);
   let rows = db.prepare('SELECT a.*, p.nom produit_nom FROM achats a LEFT JOIN produits p ON p.handle = a.produit ORDER BY COALESCE(a.date_achat, a.maj_le) DESC, a.id DESC').all();
   if (source) rows = rows.filter((r) => r.source === source);
   const t = plat(q).replace(/^#/, '');
@@ -253,4 +277,4 @@ async function synchroniser(db, client, source, depuis) {
   return n;
 }
 
-module.exports = { completerCoordonnees, echeancePour, appliquerRegles, enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };
+module.exports = { lier, completerCoordonnees, echeancePour, appliquerRegles, enregistrer, trouver, lister, changer, deviner, preparer, synchroniser, avecReservations, produitPour, etatPour, numero, CHAMPS, SOURCES, STATUTS, ETAPES };

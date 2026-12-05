@@ -324,6 +324,19 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   await post('/equipe/achats/importer/confirmer', { t: tok2, ...mapF }, { cookie });
   assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM achats WHERE source = 'ancien'").get().n, 3, 'pas de doublons');
   assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL2545'").get().echeance, '2027-01-31', 'échéance gardée');
+  {
+    // Réservation faite par l'équipe avec le numéro de commande → l'achat passe à « Tout réservé »
+    db2.prepare("INSERT INTO achats (cle, source, numero, nom, libelle, produit, quantite, utilise, statut, ligne_id) VALUES ('t-88', 'ancien', 'CL8888', 'Test Huit', 'Parcours', 'ancien-essentiel', 2, 0, 'actif', 'L-88')").run();
+    r = await post('/equipe/reserver', { date: m[1], produit: 'ankhora-signature', nom: 'Autre nom', personnes: '1', commande: 'cl8888', hors: '1' }, { cookie });
+    assert.strictEqual(r.status, 303);
+    const apres = AC.lister(db2, { q: 'CL8888' }).rows[0];
+    assert.strictEqual(apres.reste, 1, 'réservation équipe reliée à l\'achat par le numéro');
+    // Sans numéro : relié par le nom exact
+    db2.prepare("INSERT INTO achats (cle, source, numero, nom, libelle, produit, quantite, utilise, statut, ligne_id) VALUES ('t-nc', 'ancien', 'CL9999', 'Nancy Caron', 'Parcours', 'ancien-essentiel', 1, 0, 'actif', 'L-NC')").run();
+    r = await post('/equipe/reserver', { date: m[1], produit: 'ankhora-signature', nom: 'nancy caron', personnes: '1', hors: '1' }, { cookie });
+    const nc = AC.lister(db2, { q: 'CL9999' }).rows[0];
+    assert.strictEqual(nc.etape, 'reserve', 'Nancy Caron : tout réservé');
+  }
 
   // Le client réserve avec un numéro CL et son courriel
   r = await post('/reserver', { commande: 'cl 2545', courriel: 'Josee@Exemple.ca' });
