@@ -188,11 +188,12 @@ async function synchroniser(db, client, source, depuis) {
   let after = null; let n = 0;
   do {
     const d = await client.gql(`query($q:String!,$a:String){ orders(first:50, after:$a, sortKey:CREATED_AT, query:$q){ pageInfo{ hasNextPage endCursor } nodes{
-        name email phone createdAt cancelledAt customer{ firstName lastName phone } billingAddress{ firstName lastName phone }
+        name email phone createdAt cancelledAt billingAddress{ firstName lastName phone } shippingAddress{ firstName lastName phone }
         lineItems(first:50){ nodes{ id title variantTitle quantity vendor product{ handle } originalTotalSet{ shopMoney{ amount } } } } } } }`,
     { q: `created_at:>=${depuis}`, a: after });
     for (const o of d.orders.nodes) {
-      const c = o.customer || o.billingAddress || {};
+      // Seulement la permission « lire les commandes » : le nom vient de l'adresse de la commande, pas de la fiche client
+      const c = o.billingAddress || o.shippingAddress || {};
       for (const l of o.lineItems.nodes) {
         const handle = l.product && l.product.handle;
         let produit = handle && L.produit(db, handle) ? handle : null;
@@ -203,7 +204,7 @@ async function synchroniser(db, client, source, depuis) {
         const variante = source === 'ankhora' ? l.variantTitle || 'Default Title' : etatPour(`${l.title} ${l.variantTitle || ''}`) || 'Default Title';
         enregistrer(db, {
           cle: `${source}:${l.id}`, ligne_id: l.id, source, numero: o.name, nom: [c.firstName, c.lastName].filter(Boolean).join(' ') || o.email,
-          courriel: o.email, telephone: o.phone || c.phone || (o.billingAddress || {}).phone, libelle: l.title + (l.variantTitle && l.variantTitle !== 'Default Title' ? ' · ' + l.variantTitle : ''),
+          courriel: o.email, telephone: o.phone || c.phone || (o.shippingAddress || {}).phone, libelle: l.title + (l.variantTitle && l.variantTitle !== 'Default Title' ? ' · ' + l.variantTitle : ''),
           produit, handle: source === 'ankhora' ? handle : produit, variante, etat: etatPour(l.variantTitle || l.title), quantite: l.quantity,
           montant: l.originalTotalSet && l.originalTotalSet.shopMoney.amount, date_achat: o.createdAt.slice(0, 10), statut: o.cancelledAt ? 'annule' : 'actif',
         });

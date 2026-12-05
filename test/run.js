@@ -334,7 +334,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
 
   // Synchro Carbon Living : seulement les produits Ankhora
   const faux = { gql: async () => ({ orders: { pageInfo: { hasNextPage: false }, nodes: [
-    { name: '#CL2602', email: 'Lea@x.ca', phone: null, createdAt: '2026-12-03T15:00:00Z', cancelledAt: null, customer: { firstName: 'Léa', lastName: 'Roy', phone: '819 555-3333' }, billingAddress: null,
+    { name: '#CL2602', email: 'Lea@x.ca', phone: null, createdAt: '2026-12-03T15:00:00Z', cancelledAt: null, billingAddress: { firstName: 'Léa', lastName: 'Roy', phone: '819 555-3333' }, shippingAddress: null,
       lineItems: { nodes: [
         { id: 'gid://shopify/LineItem/1', title: 'Coffret des fêtes Ankhora — Parcours Exploration', variantTitle: 'Clarté mentale', quantity: 1, vendor: 'Ankhora', product: { handle: 'coffret-exploration' }, originalTotalSet: { shopMoney: { amount: '195.00' } } },
         { id: 'gid://shopify/LineItem/2', title: 'Huile C60 30 ml', variantTitle: null, quantity: 1, vendor: 'Carbon Living', product: { handle: 'huile-c60' }, originalTotalSet: { shopMoney: { amount: '89.00' } } }] } }] } }) };
@@ -342,7 +342,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   await AC.synchroniser(db2, faux, 'carbon', '2026-11-01');
   const c1 = db2.prepare("SELECT * FROM achats WHERE source = 'carbon'").all();
   assert.strictEqual(c1.length, 1, 'synchro sans doublon');
-  assert.strictEqual(c1[0].numero, 'CL2602'); assert.strictEqual(c1[0].produit, 'ankhora-exploration'); assert.strictEqual(c1[0].variante, 'Clarté mentale');
+  assert.strictEqual(c1[0].numero, 'CL2602'); assert.strictEqual(c1[0].nom, 'Léa Roy'); assert.strictEqual(c1[0].produit, 'ankhora-exploration'); assert.strictEqual(c1[0].variante, 'Clarté mentale');
   r = await post('/reserver', { commande: 'CL2602', courriel: 'lea@x.ca' });
   assert.strictEqual(r.status, 303, 'commande Carbon Living réservable');
 
