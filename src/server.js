@@ -240,11 +240,13 @@ function createApp(db) {
       if (!(menu[m] || []).includes(c)) return null;
       out.repas.push({ moment: m, choix: c }); out.lignes.push(`${nomMoment(m)} (${c}) ${argent(pr[m])}`); out.total += pr[m];
     }
-    if (f.soin) {
-      const [type, duree] = String(f.soin).split('|');
+    out.soins = [];
+    for (const v of [f.soin, f.soin2]) {
+      if (!v) continue;
+      const [type, duree] = String(v).split('|');
       const so = SOINS_OFFRE.find((y) => y.type === type);
       if (!so || !so.prix[duree]) return null;
-      out.soin = { type, duree: Number(duree), prix: so.prix[duree] }; out.lignes.push(`Soin ${type} ${duree} min ${argent(so.prix[duree])}`); out.total += so.prix[duree];
+      out.soins.push({ type, duree: Number(duree), prix: so.prix[duree] }); out.lignes.push(`Soin ${type} ${duree} min ${argent(so.prix[duree])}`); out.total += so.prix[duree];
     }
     if (f.nuit_ajout && !x.p.nuit && !x.nuit) {
       if (!NUITS_PRIX[f.nuit_ajout]) return null;
@@ -322,8 +324,10 @@ function createApp(db) {
     const inclus = rp.inclus.filter((m) => m !== 'dejeuner').map((m) => `<label>${nomMoment(m)}</label>${sel(`repas_${m}_0`, m)}`).join('');
     const sus = rp.sus.map((m) => `<label>${nomMoment(m)} · ${argent(pr[m])}${m === 'souper' && !rp.nuit ? ' <span class="muted">(si vous ajoutez un soin nocturne)</span>' : ''}</label>${sel(`sus_${m}`, m, 'Non merci')}`).join('');
     const radio = (name, val, txt, checked) => `<label class="cl-etat"><input type="radio" name="${name}" value="${esc(val)}"${checked ? ' checked' : ''}> ${txt}</label>`;
-    const soins = SOINS_OFFRE.map((so) => `<div style="margin-top:14px"><p><b>${esc(so.type)}</b><br><span class="muted">${esc(so.texte)}</span></p>
-      <div class="cl-etats">${[45, 90].map((d) => radio('soin', `${so.type}|${d}`, `${d} min · ${argent(so.prix[d])}`, f.soin === `${so.type}|${d}`)).join('')}</div></div>`).join('');
+    const soins = SOINS_OFFRE.map((so) => `<p style="margin-top:12px"><b>${esc(so.type)}</b> · ${argent(so.prix[45])} (45 min) ou ${argent(so.prix[90])} (90 min)<br><span class="muted">${esc(so.texte)}</span></p>`).join('');
+    const choixSoin = (name, lbl) => `<label>${lbl}</label><select name="${name}"><option value="">Non merci</option>${SOINS_OFFRE.map((so) => [45, 90].map((d) => {
+      const v = `${so.type}|${d}`; return `<option value="${esc(v)}"${f[name] === v ? ' selected' : ''}>${esc(so.type)} · ${d} min · ${argent(so.prix[d])}</option>`;
+    }).join('')).join('')}</select>`;
     const peutNuit = !x.p.nuit && !x.nuit;
     const occupes = peutNuit ? L.espacesOccupes(db, date) : [];
     const libres = peutNuit ? L.espaces(db).filter((e) => !occupes.includes(e.id) && NUITS_PRIX[e.nom]) : [];
@@ -337,7 +341,7 @@ function createApp(db) {
         <p class="muted">Le repas n’est pas inclus dans votre forfait. Voici vos choix, en sus.</p>${sus}</div>` : ''}
       <div class="card"><p class="lbl">En option · soin de bio-optimisation</p><h3>Ajouter un soin à votre journée ?</h3>
         <p>Bien plus qu’un massage : un soin qui parle au système nerveux. Le toucher, un recalibrage énergétique, et des pierres et des huiles harmonisées à votre état, réunis dans un même moment. Le corps ne fait pas que se relâcher, il change de mode, et l’effet se prolonge bien après votre départ.</p>
-        <div class="cl-etats" style="margin-top:10px">${radio('soin', '', 'Non merci', !f.soin)}</div>${soins}</div>
+        ${soins}${choixSoin('soin', 'Premier soin')}${choixSoin('soin2', 'Deuxième soin (facultatif)')}</div>
       ${peutNuit ? `<div class="card"><p class="lbl">En option · soin nocturne d’intégration</p><h3>Prolonger l’expérience jusqu’au lendemain ?</h3>
         <p>Le repos d’intégration fait partie du soin : vous restez le soir de votre visite, et le départ se fait le lendemain à ${esc(settings(db).heure_depart_immersion)}.</p>
         <div class="cl-etats" style="margin-top:10px">${radio('nuit_ajout', '', 'Non merci', !f.nuit_ajout)}${libres.map((e) => radio('nuit_ajout', e.nom, `${esc(e.nom)} · ${argent(NUITS_PRIX[e.nom])}`, f.nuit_ajout === e.nom)).join('')}</div>
@@ -721,7 +725,7 @@ function createApp(db) {
         if (rp.inclus.includes('dejeuner') || ex.nuit) items.push({ moment: 'dejeuner', choix: (menu.dejeuner || ['Petit-déjeuner'])[0] });
         R.remplacer(db, r.id, items);
         for (const so of x.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id });
-        if (ex.soin) S.ajouter(db, { reservation_id: r.id, date: f.date, type: ex.soin.type, duree: ex.soin.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id, note: `Ajouté en ligne · à régler sur place (${argent(ex.soin.prix)})` });
+        for (const so of ex.soins) S.ajouter(db, { reservation_id: r.id, date: f.date, type: so.type, duree: so.duree, client: cmd.nom, commande: cmd.name, ligne_id: x.l.id, note: `Ajouté en ligne · à régler sur place (${argent(so.prix)})` });
         A.nouvelleReservation(db, r.id);
         return send(res, 200, pageCommande(f.t, cmd, `C’est réservé pour le <b>${esc(L.longDate(f.date))}</b>.${ex.lignes.length ? `<br>Vos ajouts, à régler sur place : ${ex.lignes.map(esc).join(' · ')} (total ${argent(ex.total)} avant taxes).` : ''}`, true));
       }
