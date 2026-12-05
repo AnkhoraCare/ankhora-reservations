@@ -869,6 +869,7 @@ function createApp(db) {
         if (p === '/equipe/annuler' && req.method === 'POST') {
           const f = await body(req);
           db.prepare(`UPDATE reservations SET statut = 'annulee' WHERE id = ?`).run(Number(f.id));
+          db.prepare(`UPDATE soins SET statut = 'annule' WHERE reservation_id = ?`).run(Number(f.id));
           S.suivreReservation(db, Number(f.id));
           return redirect(res, `/equipe?date=${encodeURIComponent(f.date || L.today())}&ok=${encodeURIComponent('Réservation annulée.')}`);
         }
