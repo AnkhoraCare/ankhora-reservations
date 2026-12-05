@@ -293,6 +293,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   html = await r.text();
   assert.ok(html.includes('date limite') && html.includes('250,00 $') && html.includes('prix régulier'), 'rabais : montant et appel');
   // Échu
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'IDO-ESSENTIEL4'").get().echeance, '2026-12-31', 'IDO : 31 décembre');
   db2.prepare("UPDATE achats SET echeance = '2020-01-01' WHERE numero = 'IDO-ESSENTIEL4'").run();
   assert.strictEqual(AC.lister(db2, { q: 'ido essentiel4' }).rows[0].etape, 'expire', 'échu');
 

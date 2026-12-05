@@ -10,7 +10,8 @@ const DEFAULT_SETTINGS = {
   // Après l'échéance : le montant payé devient un rabais sur un parcours à prix régulier, non cumulable.
   regles_echeance: [
     { nom: 'Provision', mots: ['provision'], date: '2027-04-30' },
-    { nom: 'Anciens forfaits et promos', mots: ['essentiel', 'sensoriel', 'vitalite', 'recharge', 'detox', 'ancrage', 'porte ouverte', 'portes ouvertes', 'po ', 'cetace', 'ido', 'idolem', '50%', '50 %', 'semaine', 'alta', 'dodo', 'nuit'], date: '2027-02-28' },
+    { nom: 'Corporatifs : Mouvement C’est assez, IDO', mots: ['mouvement', 'c\'est assez', 'c’est assez', 'cetace', 'ido', 'idolem'], date: '2026-12-31' },
+    { nom: 'Anciens forfaits et promos', mots: ['essentiel', 'sensoriel', 'vitalite', 'recharge', 'detox', 'ancrage', 'porte ouverte', 'portes ouvertes', 'po ', '50%', '50 %', 'semaine', 'alta', 'dodo', 'nuit'], date: '2027-02-28' },
   ],
   jours_ouverts: [0, 1, 2, 3, 5, 6], // 0 = dimanche … 6 = samedi (fermé le jeudi)
   horizon_jours: 90,
