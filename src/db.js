@@ -112,6 +112,8 @@ function open(file) {
   }
   const ip2 = db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, ?, ?)');
   for (const p of DEFAULT_PRODUITS) ip2.run(p.handle, p.nom, p.compte_place, p.nuit);
+  // Anciens forfaits « 1 dodo » ou « + nuit » : ils comprennent un soin nocturne
+  db.exec("UPDATE produits SET nuit = 1 WHERE handle LIKE 'ancien-%' AND (handle LIKE '%dodo%' OR handle LIKE '%nuit%') AND nuit = 0");
   return db;
 }
 

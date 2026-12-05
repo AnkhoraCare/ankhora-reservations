@@ -390,6 +390,31 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   r = await post('/reserver/confirmer', { t: te, l: '0', date: '2099-01-01', etat: 'Calme & Régulation' });
   assert.strictEqual(r.status, 400, 'date après l’échéance refusée');
 
+  // Anciens forfaits : repas en sus (Essentiel) ou inclus (Ancrage), soin et soin nocturne en option, à régler sur place
+  db2.prepare('UPDATE espaces SET actif = 1').run();
+  const pe = AC.produitPour(db2, 'Essentiel 50%', true, true).produit;
+  AC.enregistrer(db2, { cle: 'ancien:CL2113', source: 'ancien', numero: 'CL2113', nom: 'Suzanne F', courriel: 'suz@x.ca', libelle: 'Essentiel 50%', produit: pe, quantite: 1 });
+  r = await fetch(`${base}/reserver?commande=CL2113&courriel=suz@x.ca`, { redirect: 'manual' });
+  const tz = new URL(r.headers.get('location'), base).searchParams.get('t');
+  html = await (await fetch(`${base}/reserver/date?t=${tz}&l=0`)).text();
+  const dz = [...html.matchAll(/name="date" value="(\d{4}-\d{2}-\d{2})"/g)].pop()[1];
+  html = await (await post('/reserver/confirmer', { t: tz, l: '0', date: dz })).text();
+  assert.ok(html.includes('Voici vos choix, en sus') && html.includes('Dîner · 25 $'), 'repas en sus offert');
+  assert.ok(html.includes('Neurosensoriel Régulation') && html.includes('90 min · 245 $') && html.includes('La Vibrante · 265 $'), 'soins et soin nocturne offerts');
+  html = await (await post('/reserver/confirmer', { t: tz, l: '0', date: dz, repas_ok: '1', sus_diner: 'Poké saumon', soin: 'Crânio-sensoriel|45', nuit_ajout: 'La Vibrante' })).text();
+  assert.ok(html.includes('C’est réservé') && html.includes('total 430 $'), 'ajouts confirmés');
+  const rz = db2.prepare("SELECT r.note, e.nom espace FROM reservations r LEFT JOIN espaces e ON e.id = r.espace_id WHERE commande = 'CL2113'").get();
+  assert.strictEqual(rz.espace, 'La Vibrante'); assert.ok(rz.note.includes('À régler sur place'));
+  assert.strictEqual(db2.prepare("SELECT COUNT(*) n FROM soins WHERE commande = 'CL2113'").get().n, 1);
+  const pa = AC.produitPour(db2, 'Ancrage & Équilibre', true, true).produit;
+  AC.enregistrer(db2, { cle: 'ancien:CL2475', source: 'ancien', numero: 'CL2475', nom: 'Sabrina C', courriel: 'sab@x.ca', libelle: 'Ancrage & Équilibre', produit: pa, quantite: 1 });
+  r = await fetch(`${base}/reserver?commande=CL2475&courriel=sab@x.ca`, { redirect: 'manual' });
+  const tAn = new URL(r.headers.get('location'), base).searchParams.get('t');
+  html = await (await post('/reserver/confirmer', { t: tAn, l: '0', date: dz })).text();
+  assert.ok(html.includes('Inclus dans votre parcours') && !html.includes('en sus'), 'Ancrage : dîner inclus');
+  const pd = AC.produitPour(db2, 'Essentiel 1 dodo', true, true).produit;
+  assert.strictEqual(L.produit(db2, pd).nuit, 1, '1 dodo = soin nocturne');
+
   srv.close();
   console.log('Tous les tests passent.');
 })().catch((e) => { console.error(e); process.exit(1); });

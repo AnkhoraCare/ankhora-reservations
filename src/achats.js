@@ -30,7 +30,7 @@ function produitPour(db, libelle, creer = true, ancienStock = false) {
     if (/signature/.test(t)) return { produit: 'ankhora-signature', ancien: false };
   } else for (const [re, h] of PARCOURS) if (re.test(t) && L.produit(db, h)) return { produit: h, ancien: false };
   const h = 'ancien-' + (slug(libelle) || 'forfait');
-  if (creer) db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, 1, 0)').run(h, String(libelle || 'Ancien forfait').trim());
+  if (creer) db.prepare('INSERT OR IGNORE INTO produits (handle, nom, compte_place, nuit) VALUES (?, ?, 1, ?)').run(h, String(libelle || 'Ancien forfait').trim(), /dodo|nuit/.test(t) ? 1 : 0);
   return { produit: h, ancien: true };
 }
 function etatPour(texte) { const t = plat(texte); for (const [re, e] of ETATS) if (re.test(t)) return e; return null; }
