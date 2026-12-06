@@ -9,7 +9,7 @@ const DEFAULT_SETTINGS = {
   // Échéances de l'ancien stock (décidées le 5 décembre 2026). La première règle qui correspond l'emporte.
   // Après l'échéance : le montant payé devient un rabais sur un parcours à prix régulier, non cumulable.
   regles_echeance: [
-    { nom: 'Provision', mots: ['provision'], date: '2027-04-30' },
+    { nom: 'Provision', mots: ['provision'], date: '2027-02-28' }, // ramené du 30 avril au 28 février (Valérie, 5 déc. 2026)
     { nom: 'Corporatifs : Mouvement C’est assez, IDO', mots: ['mouvement', 'c\'est assez', 'c’est assez', 'cetace', 'ido', 'idolem'], date: '2026-12-31' },
     { nom: 'Anciens forfaits et promos', mots: ['essentiel', 'sensoriel', 'vitalite', 'recharge', 'detox', 'ancrage', 'porte ouverte', 'portes ouvertes', 'po ', '50%', '50 %', 'semaine', 'alta', 'dodo', 'nuit'], date: '2027-01-31' },
   ],
@@ -114,6 +114,16 @@ function open(file) {
   for (const p of DEFAULT_PRODUITS) ip2.run(p.handle, p.nom, p.compte_place, p.nuit);
   // Anciens forfaits « 1 dodo » ou « + nuit » : ils comprennent un soin nocturne
   db.exec("UPDATE produits SET nuit = 1 WHERE handle LIKE 'ancien-%' AND (handle LIKE '%dodo%' OR handle LIKE '%nuit%') AND nuit = 0");
+  // « Faire ses provisions » : échéance ramenée du 30 avril au 28 février 2027 (Valérie, 5 déc. 2026), une seule fois
+  if (!db.prepare("SELECT 1 FROM reglages WHERE cle = 'provision_2027_02'").get()) {
+    db.exec("UPDATE achats SET echeance = '2027-02-28' WHERE echeance = '2027-04-30' AND lower(COALESCE(libelle, '') || ' ' || COALESCE(groupe, '') || ' ' || COALESCE(produit, '')) LIKE '%provision%'");
+    const r = db.prepare("SELECT valeur FROM reglages WHERE cle = 'regles_echeance'").get();
+    if (r) {
+      const regles = JSON.parse(r.valeur).map((x) => (x.nom === 'Provision' && x.date === '2027-04-30' ? { ...x, date: '2027-02-28' } : x));
+      db.prepare("UPDATE reglages SET valeur = ? WHERE cle = 'regles_echeance'").run(JSON.stringify(regles));
+    }
+    db.prepare("INSERT INTO reglages (cle, valeur) VALUES ('provision_2027_02', '1')").run();
+  }
   return db;
 }
 

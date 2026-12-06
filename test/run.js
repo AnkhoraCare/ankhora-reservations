@@ -422,7 +422,7 @@ assert.strictEqual(shopify.normaliserNumero('drop table'), null);
   // Règles d'échéance appliquées après coup
   db2.prepare("INSERT INTO achats (cle, source, numero, libelle, quantite, ligne_id) VALUES ('t1', 'ancien', 'CL1999', 'Provision 150 $', 1, 'achat:t1')").run();
   r = await post('/equipe/achats/regles', {}, { cookie });
-  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL1999'").get().echeance, '2027-04-30', 'provision');
+  assert.strictEqual(db2.prepare("SELECT echeance FROM achats WHERE numero = 'CL1999'").get().echeance, '2027-02-28', 'provision');
   // Page base de données, filtres et recherche
   html = await (await fetch(`${base}/equipe/achats`, { headers: { cookie } })).text();
   assert.ok(html.includes('Tout ce qui a été acheté') && html.includes('CL2545') && html.includes('IDO-ESSENTIEL4'));
